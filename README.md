@@ -7,12 +7,12 @@
 
   <p>
     Let <a href="https://claude.com/claude-code">Claude Code</a> see and drive your real <a href="https://zen-browser.app">Zen browser</a>:<br>
-    tabs, clicks, typing, screenshots, page reading, forms, console and network logs.
+    tabs, clicks, typing, screenshots, page reading, forms, file uploads, console and network logs.
   </p>
 
   <p>
-    <a href="https://github.com/Ninso112/claude-for-zen/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/grapedjuice/claude-for-zen?color=d97757"></a>
-    <a href="LICENSE"><img alt="MIT License" src="https://img.shields.io/github/license/grapedjuice/claude-for-zen?color=d97757"></a>
+    <a href="https://github.com/Ninso112/claude-for-zen/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/Ninso112/claude-for-zen?color=d97757"></a>
+    <a href="LICENSE"><img alt="MIT License" src="https://img.shields.io/github/license/Ninso112/claude-for-zen?color=d97757"></a>
     <img alt="Zen and Firefox" src="https://img.shields.io/badge/browser-Zen%20%7C%20Firefox-d97757">
     <img alt="MCP server" src="https://img.shields.io/badge/MCP-server-d97757">
   </p>
@@ -26,7 +26,7 @@
 </div>
 
 > [!NOTE]
-> This is a fork of [grapedjuice/claude-for-zen](https://github.com/grapedjuice/claude-for-zen) with fixes and automatic updates.
+> This is a fork of [grapedjuice/claude-for-zen](https://github.com/grapedjuice/claude-for-zen). It adds automatic updates, a [separate space for Claude](#claudes-own-space), file uploads, several fixes, and tests.
 >
 > This is an unofficial community project. It is not made by, affiliated with, or endorsed by Anthropic.
 
@@ -44,13 +44,20 @@
         <li><a href="#uninstalling">Uninstalling</a></li>
       </ul>
     </li>
-    <li><a href="#usage">Usage</a></li>
+    <li>
+      <a href="#usage">Usage</a>
+      <ul>
+        <li><a href="#claudes-own-space">Claude's own space</a></li>
+        <li><a href="#uploading-files">Uploading files</a></li>
+      </ul>
+    </li>
     <li><a href="#tools">Tools</a></li>
     <li><a href="#how-it-works">How it works</a></li>
     <li><a href="#security">Security</a></li>
     <li><a href="#limitations">Limitations</a></li>
     <li><a href="#troubleshooting">Troubleshooting</a></li>
     <li><a href="#development">Development</a></li>
+    <li><a href="#roadmap">Roadmap</a></li>
     <li><a href="#contributing">Contributing</a></li>
     <li><a href="#license">License</a></li>
   </ol>
@@ -58,7 +65,7 @@
 
 ## About
 
-Anthropic's Claude in Chrome extension only works in Chromium browsers. Zen is built on Firefox, so this project rebuilds the same idea for Firefox-based browsers. A small extension runs inside Zen, a local bridge connects it to Claude Code, and Claude Code gets a set of `zen-browser` tools that work on the tabs you're already signed in to.
+Anthropic's Claude in Chrome extension only works in Chromium browsers. Zen is built on Firefox, so this project rebuilds the same idea for Firefox-based browsers. A small extension runs inside Zen, a local bridge connects it to Claude Code, and Claude Code gets a set of `zen-browser` tools that work on the tabs you're already signed in to. If you'd rather keep Claude away from those, give it [its own space](#claudes-own-space).
 
 <p align="center">
   <img src="docs/overlay.png" alt="A sign-up page with an orange glow around it, an orange cursor dot on the Sign up button, and a 'Claude is working in this tab — Stop' bar at the bottom" width="720">
@@ -69,17 +76,20 @@ Anthropic's Claude in Chrome extension only works in Chromium browsers. Zen is b
 ## Features
 
 - **Full browser control.** Open and switch tabs, navigate, click, type, press keys, scroll, hover, and fill forms. It works with React and Vue apps and inside shadow DOM.
+- **A space of its own.** One switch limits Claude to its own tabs with separate logins, while you keep browsing in yours. You can share single tabs with it.
+- **File uploads.** Claude can attach files from your project folder to upload fields.
 - **Sees the page the way Claude needs it.** It gives Claude an accessibility-style page tree with element references, a text search, readable page text, and screenshots that are scaled so the click coordinates line up.
 - **Developer tools.** It can run JavaScript in the page and read console output and network requests.
 - **You can see what it's doing.** While Claude works in a tab, the tab glows, a cursor dot shows each action, and a **Stop** button pauses Claude right away.
-- **Live activity popup.** The popup shows your connected Claude Code sessions and every action as it happens, and has a single switch that pauses everything.
+- **Live activity popup.** The popup shows your connected Claude Code sessions and every action as it happens, and has a switch that pauses everything.
 - **Several sessions at once.** Each Claude Code session gets its own connection, and all of them share the same browser.
+- **Keeps itself up to date.** Zen installs new versions of the extension from this repository on its own.
 - **Locked down.** Everything stays on your machine. The extension and the bridge both have to prove they hold your private pairing key before either side will trust the other.
 
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/popup-dark.png">
-    <img src="docs/popup-light.png" alt="The Claude for Zen popup listing two connected Claude Code sessions and recent actions" width="340">
+    <img src="docs/popup-light.png" alt="The Claude for Zen popup listing two connected Claude Code sessions, the switch that keeps Claude in its own space, and recent actions" width="340">
   </picture>
 </p>
 
@@ -129,7 +139,7 @@ Open a new Claude Code session. The popup should say **Connected to 1 Claude Cod
 
 ### Updating
 
-**The extension updates itself.** Zen checks this repository's [latest release](https://github.com/Ninso112/claude-for-zen/releases/latest) about once a day. To check right away, open `about:addons`, click the gear icon, and choose **Check for Updates**. To turn this off, open the extension's page there and set **Allow automatic updates** to **Off**. Your pairing and a pause both carry over.
+**The extension updates itself.** Zen checks this repository's [latest release](https://github.com/Ninso112/claude-for-zen/releases/latest) about once a day. To check right away, open `about:addons`, click the gear icon, and choose **Check for Updates**. To turn this off, open the extension's page there and set **Allow automatic updates** to **Off**. Your pairing, a pause, and the own-space setting all carry over. Tabs you shared with Claude have to be shared again.
 
 If you installed version 1.0.0, install the latest `.xpi` by hand once. Automatic updates start from there.
 
@@ -167,7 +177,7 @@ Claude starts by listing your tabs, then reads pages and acts on elements by ref
 
 - **Pause or stop.** Click **Stop** on the in-page bar, or turn off the switch in the popup. Claude gets a clear "paused" error until you turn it back on.
 - **Limit it.** Give Claude [its own space](#claudes-own-space) to keep it away from your other tabs.
-- **Choose the tab.** Claude acts on whatever tab you tell it to. If you don't name one, it uses the active tab in the focused window.
+- **Choose the tab.** Claude acts on whatever tab you tell it to. If you don't name one, it uses the active tab in the focused window, or its own last used tab if you keep it in its own space.
 
 ### Claude's own space
 
@@ -183,7 +193,7 @@ To also get a real Zen space for those tabs:
 2. Create a new space in Zen, call it what you like, and choose **Claude** as its profile.
 3. In Zen's settings, under **Spaces**, turn on **Switch to the space where a container is set as default when opening container tabs**.
 
-Without steps 2 and 3 the restriction works the same, but Claude's tabs open in your current space.
+Without steps 2 and 3 the restriction works the same, but Claude's tabs open in your current space. In Firefox, which has no spaces, only step 1 applies.
 
 ### Uploading files
 
@@ -193,6 +203,8 @@ Claude can attach files from the folder you started Claude Code in, up to 10 MB 
 claude mcp remove --scope user zen-browser
 claude mcp add --scope user zen-browser --env ZEN_CLAUDE_UPLOAD_DIRS=/path/to/folder -- node /path/to/claude-for-zen/server/index.js
 ```
+
+Running `npm run setup` again removes this setting.
 
 <p align="right">(<a href="#readme-top">back to top</a>)</p>
 
@@ -285,6 +297,24 @@ The browser can't capture a minimized window. Claude brings the window forward a
 </details>
 
 <details>
+<summary><strong>Claude can't see my tabs, or says a tab "isn't available"</strong></summary>
+
+**Keep Claude in its own space** is turned on. Share the tab from the popup, or turn the switch off. If Claude can't find its own tabs after a restart of Zen, open its space once.
+</details>
+
+<details>
+<summary><strong>Claude's tabs open in my space instead of its own</strong></summary>
+
+Check that exactly one space uses the **Claude** profile, and that the setting from step 3 of [Claude's own space](#claudes-own-space) is on.
+</details>
+
+<details>
+<summary><strong>The popup says the bridge and the extension have different versions</strong></summary>
+
+Run `npm run update` in the `claude-for-zen` folder and restart Claude Code. Until then, tools that only one side knows return an error.
+</details>
+
+<details>
 <summary><strong>A session I don't expect shows up in the popup</strong></summary>
 
 `npm run setup` registers the bridge for every project, so each open Claude Code session connects. To limit it to certain projects, see the tip in [Installation](#installation).
@@ -301,8 +331,9 @@ extension/        Firefox WebExtension (Manifest V2)
   console-hook.js console capture, registered only while a session is connected
   popup/          toolbar popup
 server/index.js   MCP server + localhost WebSocket bridge
-scripts/setup.mjs one-time setup (register + pair)
-test/             bridge, script runner and page search tests
+scripts/          one-time setup (register + pair), update manifest for releases
+test/             automated tests, run with Node's built-in test runner
+.github/          CI and release workflows
 ```
 
 ```bash
@@ -321,6 +352,8 @@ To try local changes, load `extension/manifest.json` from `about:debugging#/runt
 ## Roadmap
 
 See [ROADMAP.md](ROADMAP.md) for planned improvements.
+
+<p align="right">(<a href="#readme-top">back to top</a>)</p>
 
 ## Contributing
 
