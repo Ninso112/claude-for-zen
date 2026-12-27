@@ -65,6 +65,10 @@ function render(state) {
       "Run npm run update in your claude-for-zen folder, then restart Claude Code.";
   }
 
+  $("own-space").checked = state.ownSpace;
+  $("space-info").hidden = !state.ownSpace;
+  renderShare(state);
+
   const log = $("log");
   log.replaceChildren(...state.log.map((e) => {
     const li = el("li", e.ok ? "" : "failed");
@@ -84,6 +88,16 @@ function render(state) {
   first = false;
 }
 let first = true, manualPair = false;
+
+// Offers to share the tab the popup was opened on, unless it's one of Claude's own.
+let shareTab = null;
+async function renderShare(state) {
+  const [tab] = await browser.tabs.query({ active: true, currentWindow: true });
+  const [claude] = await browser.contextualIdentities.query({ name: "Claude" });
+  shareTab = tab && tab.cookieStoreId !== claude?.cookieStoreId ? { tabId: tab.id, on: !state.shared.includes(tab.id) } : null;
+  $("share").hidden = !shareTab;
+  if (shareTab) $("share").textContent = shareTab.on ? "Share this tab with Claude" : "Stop sharing this tab";
+}
 
 function svgIcon(name) {
   const svg = document.createElementNS(SVG_NS, "svg");
@@ -122,6 +136,18 @@ $("show-pair").addEventListener("click", () => {
 
 $("allow").addEventListener("change", async (e) => {
   render(await browser.runtime.sendMessage({ type: "setPaused", paused: !e.target.checked }));
+});
+$("own-space").addEventListener("change", async (e) => {
+  $("space-error").textContent = "";
+  try {
+    render(await browser.runtime.sendMessage({ type: "setOwnSpace", on: e.target.checked }));
+  } catch (ex) {
+    $("space-error").textContent = String(ex?.message ?? ex);
+    render(current);
+  }
+});
+$("share").addEventListener("click", async () => {
+  render(await browser.runtime.sendMessage({ type: "shareTab", ...shareTab }));
 });
 $("clear").addEventListener("click", async () => {
   render(await browser.runtime.sendMessage({ type: "clearLog" }));

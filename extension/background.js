@@ -9,13 +9,23 @@ const LOG_LIMIT = 60;
 
 const state = {
   paused: false,
+  ownSpace: false, // Claude may only use tabs in its own container, plus shared ones
+  shared: new Set(), // tab ids the user shared with Claude; forgotten on restart
   needsPairing: false,
   conns: new Map(), // port -> { ws, session, cwd, pid, since }
   log: [], // newest first
 };
-// A pause must survive the restart that comes with an automatic update.
-const pauseLoaded = browser.storage.local.get("paused").then((s) => {
-  state.paused ||= !!s.paused;
+// Pause and own space must survive a restart, such as the one after an automatic update.
+// Code from the javascript tool can write storage.local but not this page's localStorage,
+// and clearing the browsing history wipes localStorage only. So each is kept in both, and
+// either copy is enough to keep a restriction in place.
+function saveRestriction(name, on) {
+  state[name] = on;
+  localStorage.setItem(name, on ? "1" : "");
+  return browser.storage.local.set({ [name]: on });
+}
+const settingsLoaded = browser.storage.local.get(["paused", "ownSpace"]).then((s) => {
+  for (const name of ["paused", "ownSpace"]) state[name] ||= !!s[name] || localStorage.getItem(name) === "1";
   broadcast();
 });
 const connecting = new Set();
@@ -141,8 +151,7 @@ scan();
 // ---------- popup / overlay state ----------
 
 function setPaused(paused) {
-  state.paused = paused;
-  browser.storage.local.set({ paused });
+  saveRestriction("paused", paused);
   broadcast();
   if (paused) hideAllOverlays();
 }
@@ -150,6 +159,8 @@ function setPaused(paused) {
 function snapshot() {
   return {
     paused: state.paused,
+    ownSpace: state.ownSpace,
+    shared: [...state.shared],
     needsPairing: state.needsPairing,
     sessions: [...state.conns.entries()].map(([port, c]) => ({ port, session: c.session, cwd: c.cwd, version: c.version, since: c.since })),
     log: state.log,
@@ -201,6 +212,13 @@ browser.runtime.onMessage.addListener((msg, sender) => {
     setPaused(!!msg.paused);
     return Promise.resolve(snapshot());
   }
+  if (msg?.type === "setOwnSpace") return setOwnSpace(!!msg.on).then(snapshot);
+  if (msg?.type === "shareTab") {
+    if (msg.on) state.shared.add(msg.tabId);
+    else state.shared.delete(msg.tabId);
+    broadcast();
+    return Promise.resolve(snapshot());
+  }
   if (msg?.type === "clearLog") {
     state.log = [];
     broadcast();
@@ -209,10 +227,73 @@ browser.runtime.onMessage.addListener((msg, sender) => {
 });
 
 async function hideAllOverlays() {
-  for (const tab of await browser.tabs.query({})) {
-    browser.tabs.sendMessage(tab.id, { zen: true, cmd: "overlay", mode: "off" }, { frameId: 0 }).catch(() => {});
+  const ids = (await browser.tabs.query({})).map((t) => t.id);
+  for (const id of new Set([...ids, ...claudeTabs])) {
+    browser.tabs.sendMessage(id, { zen: true, cmd: "overlay", mode: "off" }, { frameId: 0 }).catch(() => {});
   }
 }
+
+// ---------- Claude's own space ----------
+// Extensions can't see Zen's spaces, but they can open tabs in a container, and Zen can send
+// a container's tabs to the space it belongs to. The container is also what the restriction
+// checks, so it holds even if no space is set up.
+
+// Looked up by name every time: a stored id could be tampered with (see saveRestriction).
+async function claudeStore() {
+  const [found] = await browser.contextualIdentities.query({ name: "Claude" });
+  return (found ?? (await browser.contextualIdentities.create({ name: "Claude", color: "orange", icon: "circle" }))).cookieStoreId;
+}
+
+async function setOwnSpace(on) {
+  if (on) await claudeStore(); // so that it can be picked when creating the space
+  await saveRestriction("ownSpace", on);
+  broadcast();
+}
+
+// tabs.query only returns tabs of the space that's open right now, while tabs.get finds any
+// tab. So remember which ones were Claude's; what they are now is checked on every use.
+const claudeTabs = new Set(JSON.parse(localStorage.getItem("claudeTabs") ?? "[]"));
+const saveClaudeTabs = () => localStorage.setItem("claudeTabs", JSON.stringify([...claudeTabs]));
+
+// The tabs Claude may use, or null if it may use all of them.
+async function allowedTabs() {
+  if (!state.ownSpace) return null;
+  const store = await claudeStore();
+  for (const t of await browser.tabs.query({ cookieStoreId: store })) claudeTabs.add(t.id);
+  const ids = [...new Set([...claudeTabs, ...state.shared])];
+  const tabs = await Promise.all(ids.map((id) => browser.tabs.get(id).catch(() => null)));
+  ids.forEach((id, i) => { if (tabs[i]?.cookieStoreId !== store) claudeTabs.delete(id); });
+  saveClaudeTabs();
+  return tabs.filter((t) => t && (t.cookieStoreId === store || state.shared.has(t.id)));
+}
+
+// Zen switches to Claude's space whenever a tab opens there, even in the background. If
+// Claude caused that, bring the user back to the tab they were on.
+const SPACE_SWITCH_MS = 400; // Zen ignores a switch back while its own is still animating.
+let callsRunning = 0, lastCallEnd = 0;
+const justOpened = new Set();
+browser.tabs.onCreated.addListener(async (tab) => {
+  if (!state.ownSpace) return;
+  // Recorded even if it's not Claude's: allowedTabs sorts that out.
+  claudeTabs.add(tab.id);
+  saveClaudeTabs();
+  if (!callsRunning && Date.now() - lastCallEnd >= 1500) return;
+  justOpened.add(tab.id);
+  await sleep(3000);
+  justOpened.delete(tab.id);
+});
+browser.tabs.onActivated.addListener(async ({ tabId, previousTabId }) => {
+  if (!justOpened.has(tabId) || previousTabId == null) return;
+  const store = await claudeStore();
+  const [tab, previous] = await Promise.all([tabId, previousTabId].map((id) => browser.tabs.get(id).catch(() => null)));
+  if (tab?.cookieStoreId !== store || !previous || previous.cookieStoreId === store) return;
+  for (let i = 0; i < 4; i++) {
+    await sleep(SPACE_SWITCH_MS);
+    // Stop once it worked, or if the user or tabs_select moved on in the meantime.
+    if (!justOpened.has(tabId) || !(await browser.tabs.get(tabId).catch(() => null))?.active) return;
+    await browser.tabs.update(previousTabId, { active: true }).catch(() => {});
+  }
+});
 
 // ---------- network capture ----------
 
@@ -229,7 +310,7 @@ browser.webRequest.onBeforeRequest.addListener(
 );
 browser.webRequest.onCompleted.addListener((d) => pushRequest(d, { status: d.statusCode }), { urls: ["<all_urls>"] });
 browser.webRequest.onErrorOccurred.addListener((d) => pushRequest(d, { error: d.error }), { urls: ["<all_urls>"] });
-browser.tabs.onRemoved.addListener((id) => { network.delete(id); shotScale.delete(id); });
+browser.tabs.onRemoved.addListener((id) => { network.delete(id); shotScale.delete(id); state.shared.delete(id); });
 
 // ---------- helpers ----------
 
@@ -239,6 +320,15 @@ const text = (t) => ({ content: [{ type: "text", text: t }] });
 const json = (v) => text(JSON.stringify(v, null, 2));
 
 async function resolveTab(tabId) {
+  const allowed = await allowedTabs();
+  if (allowed) {
+    const tab = tabId != null ? allowed.find((t) => t.id === tabId) : allowed.sort((a, b) => b.lastAccessed - a.lastAccessed)[0];
+    if (tab) return tab;
+    throw new Error(
+      (tabId != null ? `Tab ${tabId} isn't available` : "You have no tab yet") + ": the user keeps Claude in its own space. " +
+      "Open the page with tabs_create, or ask the user to share their tab from the Claude for Zen toolbar button."
+    );
+  }
   if (tabId != null) {
     try { return await browser.tabs.get(tabId); } catch { throw new Error(`No tab with id ${tabId}. Call tabs_context for current ids.`); }
   }
@@ -305,7 +395,7 @@ function normalizeUrl(url) {
 }
 
 function describeTab(t) {
-  return { tabId: t.id, title: t.title, url: t.url, active: t.active, ...(t.hidden ? { hidden: "other workspace" } : {}), ...(t.pinned ? { pinned: true } : {}) };
+  return { tabId: t.id, title: t.title, url: t.url, active: t.active, ...(t.hidden ? { hidden: "other workspace" } : {}), ...(t.pinned ? { pinned: true } : {}), ...(state.ownSpace && state.shared.has(t.id) ? { sharedByUser: true } : {}) };
 }
 
 // ---------- screenshots ----------
@@ -320,14 +410,16 @@ function loadImage(dataUrl) {
 }
 
 async function capture(tab) {
-  if (!tab.active) {
+  if (!tab.active && !state.ownSpace) {
     await browser.tabs.update(tab.id, { active: true });
     await sleep(250);
   }
   let vp = null;
   try { vp = await withTimeout(content(tab, { cmd: "overlay", mode: "hide" }), 3000, "overlay"); } catch {}
   await sleep(60);
-  const grab = () => withTimeout(browser.tabs.captureVisibleTab(tab.windowId, { format: "png" }), 10000,
+  // captureTab also works on background tabs, so the user isn't pulled into Claude's space.
+  const shoot = () => (state.ownSpace ? browser.tabs.captureTab(tab.id, { format: "png" }) : browser.tabs.captureVisibleTab(tab.windowId, { format: "png" }));
+  const grab = () => withTimeout(shoot(), 10000,
     "Zen didn't paint the tab in time — is the window minimized?");
   let dataUrl;
   try {
@@ -459,11 +551,12 @@ const SUMMARY = {
 };
 
 async function runTool(name, args, session) {
-  await pauseLoaded;
+  try { await settingsLoaded; } catch { return { error: "Couldn't load the extension's settings. Ask the user to restart Zen." }; }
   if (state.paused) {
     return { error: "The user paused Claude in Zen. Ask them to resume it from the Claude for Zen toolbar button." };
   }
   const entry = { session, tool: name, summary: SUMMARY[name]?.(args) ?? "" };
+  callsRunning++;
   try {
     const res = await TOOLS[name](args);
     record({ ...entry, ok: true });
@@ -472,18 +565,24 @@ async function runTool(name, args, session) {
     const message = String(err?.message ?? err);
     record({ ...entry, ok: false, error: message });
     return { error: message };
+  } finally {
+    callsRunning--;
+    lastCallEnd = Date.now();
   }
 }
 
 const TOOLS = {
   async tabs_context({ all_windows }) {
+    const allowed = await allowedTabs();
+    if (allowed) return json({ note: "The user keeps Claude in its own space. Only these tabs are available.", tabs: allowed.map(describeTab) });
     const win = await browser.windows.getLastFocused({ windowTypes: ["normal"] });
     const tabs = await browser.tabs.query(all_windows ? {} : { windowId: win.id });
     return json({ windowId: win.id, tabs: tabs.map(describeTab) });
   },
 
   async tabs_create({ url }) {
-    const create = async () => (await browser.tabs.create({ url: url ? normalizeUrl(url) : undefined, active: true })).id;
+    const where = state.ownSpace ? { cookieStoreId: await claudeStore(), active: false } : { active: true };
+    const create = async () => (await browser.tabs.create({ url: url ? normalizeUrl(url) : undefined, ...where })).id;
     const tabId = url ? (await navigateAndWait(create)).tabId : await create();
     return json(describeTab(await browser.tabs.get(tabId)));
   },
@@ -496,6 +595,7 @@ const TOOLS = {
 
   async tabs_select({ tabId }) {
     const tab = await resolveTab(tabId);
+    justOpened.delete(tab.id); // this switch is on purpose
     await browser.tabs.update(tab.id, { active: true });
     await browser.windows.update(tab.windowId, { focused: true });
     return json(describeTab(await browser.tabs.get(tab.id)));

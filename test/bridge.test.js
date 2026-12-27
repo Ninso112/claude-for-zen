@@ -50,7 +50,7 @@ test("paired extension answers calls, including tools it doesn't know", { timeou
 
 test("a stored pause still blocks calls after the extension restarts", async (t) => {
   const { client, port, key } = await startBridge(t);
-  const bg = loadBackground({ port, key, paused: true });
+  const bg = loadBackground({ port, key, stored: { paused: true } });
   t.after(bg.close);
   const res = await client.callTool({ name: "tabs_context", arguments: {} });
   assert.equal(res.isError, true);

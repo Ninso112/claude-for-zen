@@ -166,7 +166,24 @@ Ask Claude Code to do things in the browser in plain language:
 Claude starts by listing your tabs, then reads pages and acts on elements by reference. It takes screenshots when the layout matters.
 
 - **Pause or stop.** Click **Stop** on the in-page bar, or turn off the switch in the popup. Claude gets a clear "paused" error until you turn it back on.
+- **Limit it.** Give Claude [its own space](#claudes-own-space) to keep it away from your other tabs.
 - **Choose the tab.** Claude acts on whatever tab you tell it to. If you don't name one, it uses the active tab in the focused window.
+
+### Claude's own space
+
+By default Claude can use every tab. Turn on **Keep Claude in its own space** in the popup, and it can only see and use tabs in a container called "Claude":
+
+- **Your tabs are off-limits.** To let Claude use one of them, open the popup on that tab and click **Share this tab with Claude**. It stays shared until you stop sharing it, close it, or restart Zen.
+- **Separate logins.** The container has its own cookies, so Claude isn't signed in anywhere until you sign in inside one of its tabs.
+- **It works in the background.** You can keep browsing in another space. When Claude opens a tab, Zen shows its space for about a second and then returns to your tab.
+
+To also get a real Zen space for those tabs:
+
+1. Turn on the switch in the popup. This creates the container.
+2. Create a new space in Zen, call it what you like, and choose **Claude** as its profile.
+3. In Zen's settings, under **Spaces**, turn on **Switch to the space where a container is set as default when opening container tabs**.
+
+Without steps 2 and 3 the restriction works the same, but Claude's tabs open in your current space.
 
 ### Uploading files
 
@@ -183,7 +200,7 @@ claude mcp add --scope user zen-browser --env ZEN_CLAUDE_UPLOAD_DIRS=/path/to/fo
 
 | Tool | What it does |
 | --- | --- |
-| `tabs_context` | List tabs (id, title, URL, active). Tabs in other Zen workspaces are flagged. |
+| `tabs_context` | List tabs (id, title, URL, active). Zen only reports tabs in the space that is open; in [its own space](#claudes-own-space) Claude always sees its tabs. |
 | `tabs_create` · `tabs_select` · `tabs_close` | Open, focus, and close tabs. |
 | `navigate` | Go to a URL, or `back` / `forward`, and wait for the page to load. |
 | `screenshot` | Capture the visible tab as an image. |
@@ -218,6 +235,7 @@ Claude Code ──MCP over stdio──▶ bridge (server/index.js) ◀──WebS
 - **The key stays private.** It lives in `~/.claude-for-zen/pairing-key`, inside your user profile.
 - **Websites can't reach it.** The bridge listens on `127.0.0.1` only. It accepts WebSocket connections only from `moz-extension://` origins with a loopback `Host` header, which blocks DNS-rebinding tricks. Its HTTP probe returns only `{bridge, version}`.
 - **Page scripts can't change settings.** Pairing and settings can only be changed from the popup. Code running in the page, including code from the `javascript` tool, can only press Stop.
+- **Claude can be kept away from your tabs.** With [its own space](#claudes-own-space) turned on, the extension refuses every tool call for a tab that is neither in Claude's container nor shared by you. Code from the `javascript` tool can't turn this off.
 - **Passwords are masked.** `read_page` shows password fields as `••••`.
 - **Uploads are limited to folders you choose.** `file_upload` can only read non-hidden files in the folder Claude Code was started in (unless that is your home folder, a folder above it, or a drive root), plus any [folders you add](#uploading-files). Symlinks that lead elsewhere are refused. Files whose names suggest keys or passwords, such as `credentials.json` or `*.pem`, are refused too. That goes by name only, so check the file names when Claude Code asks for permission.
 - **Nothing leaves your machine except through Claude Code.** The extension only talks to localhost. What Claude reads is sent to Anthropic through Claude Code, as with any other tool output.
@@ -232,6 +250,7 @@ Claude Code ──MCP over stdio──▶ bridge (server/index.js) ◀──WebS
 - **Native dropdowns.** `<select>` dropdowns can't be opened by clicking. Claude uses `form_input` for them instead.
 - **Iframes.** The extension only works in a page's top-level frame, so it can't type into fields inside iframes.
 - **Browser pages.** `about:` pages and addons.mozilla.org are off-limits to all extensions.
+- **Background tabs.** In its own space Claude works on tabs that aren't visible. Pages that only load or animate while visible may need `tabs_select`, which brings the tab to the front.
 - **Console capture.** Capture starts while a Claude Code session is connected. For tabs that were opened before that, reload the tab to capture its logs.
 - **Firefox release builds.** Regular Firefox ignores `xpinstall.signatures.required`. In release Firefox, load the extension temporarily from `about:debugging` (it's removed when the browser restarts), or use Developer Edition, Nightly, or ESR.
 

@@ -329,3 +329,9 @@ a:hover { text-decoration: underline; }
 a:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 2px; }
 
 #outdated { padding: 10px 12px; }
+
+.space { padding: 10px 12px; }
+.card + .space { margin-top: 8px; }
+.space .row { display: flex; align-items: center; justify-content: space-between; gap: 10px; cursor: pointer; }
+.space p { margin: 6px 0; }
+.space .link { color: var(--accent); }

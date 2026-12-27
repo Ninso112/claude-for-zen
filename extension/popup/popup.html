@@ -47,6 +47,21 @@
 
   <section id="sessions" class="card"></section>
 
+  <section class="card space">
+    <label class="row">
+      <span>Keep Claude in its own space</span>
+      <span class="switch">
+        <input id="own-space" type="checkbox">
+        <span class="track"><span class="thumb"></span></span>
+      </span>
+    </label>
+    <div id="space-info" hidden>
+      <p class="muted">Claude can only use tabs in the “Claude” container. <a href="https://github.com/Ninso112/claude-for-zen#claudes-own-space" target="_blank" rel="noopener">Set up the space</a></p>
+      <button id="share" class="link" type="button" hidden></button>
+    </div>
+    <p id="space-error" class="error" role="alert"></p>
+  </section>
+
   <section class="activity">
     <div class="section-head">
       <h2>Activity</h2>

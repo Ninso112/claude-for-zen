@@ -39,18 +39,20 @@ export async function startBridge(t, { cwd, env } = {}) {
 
 // Loads background.js outside a browser. It may only reach the bridge on `port`, never the
 // developer's own running bridges.
-export function loadBackground({ port, key, paused, executeScript, sendMessage } = {}) {
+export function loadBackground({ port, key, stored = {}, local = {}, tabs = {}, executeScript, sendMessage } = {}) {
   const event = { addListener() {}, removeListener() {} };
   const sockets = [];
   const context = vm.createContext({
     browser: {
-      storage: { local: { get: async () => ({ pairingKey: key, paused }), set: async () => {} } },
+      storage: { local: { get: async () => ({ pairingKey: key, ...stored }), set: async (v) => { Object.assign(stored, v); } } },
       runtime: { sendMessage: async () => {}, onMessage: event, getURL: (p) => `${ORIGIN}/${p}` },
       browserAction: { setBadgeText() {}, setBadgeBackgroundColor() {} },
+      contextualIdentities: { query: async () => [{ name: "Claude", cookieStoreId: "claude" }] },
       contentScripts: { register: async () => ({ unregister: async () => {} }) },
       webRequest: { onBeforeRequest: event, onCompleted: event, onErrorOccurred: event },
-      tabs: { onRemoved: event, executeScript, sendMessage, get: async (id) => { if (!sendMessage) throw new Error(); return { id }; } },
+      tabs: { onRemoved: event, onCreated: event, onActivated: event, executeScript, sendMessage, get: async (id) => { if (!sendMessage) throw new Error(); return { id }; }, ...tabs },
     },
+    localStorage: { getItem: (k) => local[k] ?? null, setItem: (k, v) => { local[k] = v; } },
     fetch: (url, opts) => (new URL(url).port === String(port) ? fetch(url, opts) : Promise.reject(new Error("blocked"))),
     WebSocket: class extends WebSocket {
       constructor(url) {
@@ -67,5 +69,5 @@ export function loadBackground({ port, key, paused, executeScript, sendMessage }
     setInterval() {},
   });
   vm.runInContext(readExtension("background.js"), context);
-  return { context, forget: (tool) => vm.runInContext(`delete TOOLS.${tool}`, context), close: () => sockets.forEach((s) => s.terminate()) };
+  return { context, run: (code) => vm.runInContext(code, context), forget: (tool) => vm.runInContext(`delete TOOLS.${tool}`, context), close: () => sockets.forEach((s) => s.terminate()) };
 }
