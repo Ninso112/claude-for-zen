@@ -14,7 +14,7 @@ const ORIGIN = "moz-extension://test";
 export const openSocket = (port) => new WebSocket(`ws://127.0.0.1:${port}`, { origin: ORIGIN });
 
 // Starts the real bridge with a throwaway key, so a developer's own pairing isn't touched.
-export async function startBridge(t) {
+export async function startBridge(t, { cwd, env } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "zen-bridge-test-"));
   const key = crypto.randomBytes(32).toString("hex");
   const keyFile = path.join(dir, "key");
@@ -22,7 +22,8 @@ export async function startBridge(t) {
   const transport = new StdioClientTransport({
     command: process.execPath,
     args: [path.join(root, "server", "index.js")],
-    env: { ...process.env, ZEN_CLAUDE_KEY_FILE: keyFile },
+    cwd,
+    env: { ...process.env, ...env, ZEN_CLAUDE_KEY_FILE: keyFile },
     stderr: "pipe",
   });
   let stderr = "";
@@ -38,7 +39,7 @@ export async function startBridge(t) {
 
 // Loads background.js outside a browser. It may only reach the bridge on `port`, never the
 // developer's own running bridges.
-export function loadBackground({ port, key, paused, executeScript } = {}) {
+export function loadBackground({ port, key, paused, executeScript, sendMessage } = {}) {
   const event = { addListener() {}, removeListener() {} };
   const sockets = [];
   const context = vm.createContext({
@@ -48,7 +49,7 @@ export function loadBackground({ port, key, paused, executeScript } = {}) {
       browserAction: { setBadgeText() {}, setBadgeBackgroundColor() {} },
       contentScripts: { register: async () => ({ unregister: async () => {} }) },
       webRequest: { onBeforeRequest: event, onCompleted: event, onErrorOccurred: event },
-      tabs: { onRemoved: event, executeScript },
+      tabs: { onRemoved: event, executeScript, sendMessage, get: async (id) => { if (!sendMessage) throw new Error(); return { id }; } },
     },
     fetch: (url, opts) => (new URL(url).port === String(port) ? fetch(url, opts) : Promise.reject(new Error("blocked"))),
     WebSocket: class extends WebSocket {

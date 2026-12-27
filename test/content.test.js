@@ -28,3 +28,16 @@ test("find reports when nothing matches", async (t) => {
   const { send } = loadPage(t, "<button>Save</button>");
   assert.equal((await send({ cmd: "find", query: "delete" })).text, 'No elements matching "delete".');
 });
+
+test("find lists a hidden file input once", async (t) => {
+  const { send } = loadPage(t, "<div aria-hidden=true><input type=file name=resume accept=.pdf></div>");
+  const { text } = await send({ cmd: "find", query: "file" });
+  assert.equal(text.match(/type=file/g)?.length, 1, text);
+});
+
+test("form_input points to file_upload for file inputs", async (t) => {
+  const { send, document } = loadPage(t, "<input type=file name=resume>");
+  document.querySelector("input").scrollIntoView = () => {};
+  const ref = (await send({ cmd: "find", query: "resume" })).text.match(/ref_\d+/)[0];
+  assert.match((await send({ cmd: "form_input", ref, value: "x" })).error, /file_upload/);
+});

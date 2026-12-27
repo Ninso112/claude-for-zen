@@ -1,7 +1,7 @@
 {
   "manifest_version": 2,
   "name": "Claude for Zen",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "description": "Unofficial: let Claude Code see and control Zen — tabs, clicks, typing, screenshots and page reading.",
   "browser_specific_settings": {
     "gecko": {

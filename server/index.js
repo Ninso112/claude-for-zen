@@ -17,7 +17,7 @@ const PORTS = Array.from({ length: 10 }, (_, i) => 47321 + i);
 const CALL_TIMEOUT_MS = 60_000;
 const CONNECT_WAIT_MS = 8_000;
 const MAX_UPLOAD_BYTES = 10 * 1024 * 1024;
-const VERSION = "1.1.0";
+const VERSION = "1.2.0";
 
 const log = (...a) => process.stderr.write(`[zen-bridge] ${a.join(" ")}\n`);
 
@@ -202,10 +202,16 @@ const MIME = {
 
 const realpath = (p) => { try { return fs.realpathSync.native(p); } catch { return null; } };
 
+function isInside(dir, p) {
+  const rel = path.relative(dir, p);
+  return !path.isAbsolute(rel) && rel.split(path.sep)[0] !== "..";
+}
+
 function uploadRoots() {
   const cwd = realpath(process.cwd());
-  // Started in the home folder or a drive root, the working folder would expose far too much.
-  const cwdTooBroad = !cwd || cwd === path.parse(cwd).root || cwd === realpath(os.homedir());
+  // Started in the home folder or above it, the working folder would expose far too much.
+  const home = realpath(os.homedir());
+  const cwdTooBroad = !cwd || cwd === path.parse(cwd).root || !home || isInside(cwd, home);
   const extra = (process.env.ZEN_CLAUDE_UPLOAD_DIRS ?? "").split(path.delimiter).filter((d) => path.isAbsolute(d)).map(realpath);
   return [cwdTooBroad ? null : cwd, ...extra].filter(Boolean);
 }
@@ -214,10 +220,8 @@ function readUpload(file) {
   if (!path.isAbsolute(file)) throw new Error(`Use an absolute path: ${file}`);
   const real = realpath(file); // resolves symlinks, so a link can't lead out of an allowed folder
   if (!real) throw new Error(`File not found: ${file}`);
-  const allowed = uploadRoots().some((root) => {
-    const parts = path.relative(root, real).split(path.sep);
-    return !path.isAbsolute(path.relative(root, real)) && !parts.some((p) => p.startsWith("."));
-  });
+  const allowed = uploadRoots().some((root) =>
+    isInside(root, real) && !path.relative(root, real).split(path.sep).some((p) => p.startsWith(".")));
   if (!allowed) {
     throw new Error(
       `Not allowed to upload ${file}. Only non-hidden files in the folder Claude Code was started in, or in a folder ` +

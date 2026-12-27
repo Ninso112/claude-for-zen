@@ -396,6 +396,7 @@
 
   function formInput(ref, value) {
     const el = elFor(ref);
+    if (isFileInput(el)) throw new Error(`${ref} is a file input. Use file_upload instead.`);
     pulse();
     el.scrollIntoView({ block: "center", behavior: "instant" });
     if (el.tagName === "SELECT") {
@@ -470,7 +471,7 @@
       if (hay.includes(q)) hits.push({ el, role: "button", interactive: true, exact: false });
     }
     for (const el of elementsIn(document.body)) {
-      if (SKIP.has(el.tagName.toUpperCase()) || el.id === "claude-for-zen-overlay") continue;
+      if (SKIP.has(el.tagName.toUpperCase()) || el.id === "claude-for-zen-overlay" || hiddenInputs.includes(el)) continue;
       let role = roleOf(el);
       const interactive = isInteractive(el, role);
       if (!interactive && !(role && STRUCTURAL_ROLES.has(role))) {
