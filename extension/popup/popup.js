@@ -62,7 +62,7 @@ function render(state) {
   $("outdated").hidden = !other;
   if (other) {
     $("outdated").textContent = `The bridge is version ${other.version}, this extension is ${VERSION}. ` +
-      "Run git pull and npm install in your claude-for-zen folder, then restart Claude Code.";
+      "Run npm run update in your claude-for-zen folder, then restart Claude Code.";
   }
 
   const log = $("log");

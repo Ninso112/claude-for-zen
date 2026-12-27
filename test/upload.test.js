@@ -25,13 +25,14 @@ async function setup(t, { cwd = "home/project", dirs = [] } = {}) {
   let received;
   const bg = loadBackground({ port, key, sendMessage: async (_tab, msg) => ((received = msg), { text: "ok" }) });
   t.after(bg.close);
-  return async (...files) => {
+  const upload = async (...files) => {
     received = null;
     const paths = files.map((f) => (f.startsWith("./") ? f : base + path.sep + f));
     const res = await client.callTool({ name: "file_upload", arguments: { ref: "ref_1", paths, tabId: 1 } });
     if (res.isError) assert.equal(received, null);
     return res.isError ? res.content[0].text : received;
   };
+  return Object.assign(upload, { at });
 }
 
 test("uploads files from the working folder", async (t) => {
@@ -54,6 +55,17 @@ test("refuses everything else", async (t) => {
   assert.match(await upload("home/project/missing"), /not found/);
   assert.match(await upload("home/project/sub"), /Not a file/);
   assert.match(await upload("home/project/big.bin"), /too large/);
+});
+
+test("refuses files that look like keys or passwords", async (t) => {
+  const upload = await setup(t);
+  const secret = ["credentials.json", "Credentials.json.bak", "id_rsa", "id_ed25519.pub", "server.pem", "prod.env", "Passwörter.txt",
+    "Passwo\u0308rter.txt", "client_secret_123.json", "service-account-prod.json", "vault.kdbx"];
+  const fine = ["secret-santa.pdf", "password reset guide.pdf", "keynote.pdf", "environment.txt", "passport.pdf"];
+  for (const name of [...secret, ...fine]) fs.writeFileSync(upload.at(`home/project/${name}`), "x");
+  fs.symlinkSync(upload.at("home/project/id_rsa"), upload.at("home/project/holiday.jpg"));
+  for (const name of [...secret, "holiday.jpg"]) assert.match(await upload(`home/project/${name}`), /keys or passwords/, name);
+  for (const name of fine) assert.equal((await upload(`home/project/${name}`)).files?.[0].name, name);
 });
 
 for (const cwd of ["home", ""]) {

@@ -200,6 +200,12 @@ const MIME = {
   pptx: "application/vnd.openxmlformats-officedocument.presentationml.presentation",
 };
 
+// Files that usually hold keys or passwords. Only a safety net: it goes by name, not content.
+const SECRET_NAME = new RegExp(
+  "^((id_(rsa|dsa|ecdsa|ed25519)|credentials?|secrets?|passwords?|passwort|passwörter)(\\..*)?" +
+  "|(client_secret|service[-_]?account).*\\.json|.*\\.(env|pem|key|ppk|p12|pfx|jks|keystore|kdbx?))$", "i");
+const looksSecret = (p) => SECRET_NAME.test(path.basename(p).normalize("NFC"));
+
 const realpath = (p) => { try { return fs.realpathSync.native(p); } catch { return null; } };
 
 function isInside(dir, p) {
@@ -227,6 +233,9 @@ function readUpload(file) {
       `Not allowed to upload ${file}. Only non-hidden files in the folder Claude Code was started in, or in a folder ` +
       "the user listed in ZEN_CLAUDE_UPLOAD_DIRS, can be uploaded. Ask the user to add the folder or attach the file themselves."
     );
+  }
+  if (looksSecret(file) || looksSecret(real)) {
+    throw new Error(`Not allowed to upload ${file}: its name suggests it holds keys or passwords. If the user really wants this, ask them to attach it themselves.`);
   }
   const stat = fs.statSync(real);
   if (!stat.isFile()) throw new Error(`Not a file: ${file}`);

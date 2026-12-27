@@ -27,6 +27,7 @@
   },
   "scripts": {
     "setup": "node scripts/setup.mjs",
+    "update": "git pull --ff-only && npm install",
     "pair": "node server/index.js --pair",
     "build": "web-ext build --source-dir extension --artifacts-dir dist --filename claude-for-zen.xpi --overwrite-dest",
     "lint": "web-ext lint --source-dir extension --self-hosted",
