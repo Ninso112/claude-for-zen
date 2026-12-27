@@ -41,3 +41,19 @@ test("form_input points to file_upload for file inputs", async (t) => {
   const ref = (await send({ cmd: "find", query: "resume" })).text.match(/ref_\d+/)[0];
   assert.match((await send({ cmd: "form_input", ref, value: "x" })).error, /file_upload/);
 });
+
+test("present finds visible text and elements, in shadow roots too", async (t) => {
+  const { document, send } = loadPage(t, "<p>All   Saved</p><p class=busy hidden></p><div id=host></div>");
+  // jsdom has neither of these.
+  Object.defineProperty(document.defaultView.HTMLElement.prototype, "innerText", { get() { return this.textContent; } });
+  document.defaultView.Element.prototype.checkVisibility = function () { return !this.closest("[hidden]"); };
+  document.getElementById("host").attachShadow({ mode: "open" }).innerHTML = "<style>.secret{}</style><button>Done</button>";
+  const found = async (msg) => (await send({ cmd: "present", ...msg })).found;
+
+  assert.equal(await found({ text: "all saved" }), true);
+  assert.equal(await found({ text: "done" }), true);
+  assert.equal(await found({ text: "secret" }), false);
+  assert.equal(await found({ selector: ".busy" }), false);
+  assert.match((await send({ cmd: "present", selector: "button" })).line, /button "Done" \[ref_\d+\]/);
+  assert.ok((await send({ cmd: "present", selector: "((" })).error);
+});

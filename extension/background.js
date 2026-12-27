@@ -34,26 +34,59 @@ const network = new Map(); // tabId -> requests[]
 
 // ---------- pairing ----------
 
-let cachedKey;
-async function pairingKey() {
-  if (cachedKey === undefined) cachedKey = (await browser.storage.local.get("pairingKey")).pairingKey ?? null;
-  return cachedKey;
+// Code from the javascript tool can read storage.local, but not this page's IndexedDB. And
+// what's stored there is a key object that can only sign, so nothing can read the key back.
+function keyStore(mode, run) {
+  return new Promise((resolve, reject) => {
+    const open = indexedDB.open("pairing", 1);
+    open.onupgradeneeded = () => open.result.createObjectStore("keys");
+    open.onerror = () => reject(open.error);
+    open.onsuccess = () => {
+      const tx = open.result.transaction("keys", mode);
+      const req = run(tx.objectStore("keys"));
+      tx.oncomplete = () => { open.result.close(); resolve(req.result); };
+      tx.onabort = () => { open.result.close(); reject(tx.error); };
+    };
+  });
+}
+
+const KEY_FORMAT = /^[0-9a-f]{64}$/;
+async function storeKey(keyHex) {
+  const raw = new Uint8Array(keyHex.match(/../g).map((h) => parseInt(h, 16)));
+  const key = await crypto.subtle.importKey("raw", raw, { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  await keyStore("readwrite", (s) => s.put(key, "pairing"));
+  return key;
+}
+
+async function loadKey() {
+  let key = await keyStore("readonly", (s) => s.get("pairing"));
+  // Up to version 1.2.0 the key was in storage.local. Never let that copy replace a newer
+  // key: code from the javascript tool could have put it there.
+  const { pairingKey: old } = await browser.storage.local.get("pairingKey");
+  if (old !== undefined) {
+    if (!key && KEY_FORMAT.test(old)) key = await storeKey(old);
+    await browser.storage.local.remove("pairingKey");
+  }
+  return key ?? null;
+}
+
+let cachedKey; // promise of the key, or of null if there is none
+function pairingKey() {
+  return (cachedKey ??= loadKey().catch((err) => { cachedKey = undefined; throw err; }));
 }
 
 const randomHex = (n) => [...crypto.getRandomValues(new Uint8Array(n))].map((b) => b.toString(16).padStart(2, "0")).join("");
 
-async function hmac(keyHex, message) {
-  const raw = new Uint8Array(keyHex.match(/../g).map((h) => parseInt(h, 16)));
-  const key = await crypto.subtle.importKey("raw", raw, { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+async function hmac(key, message) {
   const sig = await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(message));
   return [...new Uint8Array(sig)].map((b) => b.toString(16).padStart(2, "0")).join("");
 }
 
 async function setPairingKey(key) {
   key = String(key ?? "").trim().toLowerCase();
-  if (!/^[0-9a-f]{64}$/.test(key)) throw new Error("That doesn't look like a pairing key (64 hex characters).");
-  await browser.storage.local.set({ pairingKey: key });
-  cachedKey = key;
+  if (!KEY_FORMAT.test(key)) throw new Error("That doesn't look like a pairing key (64 hex characters).");
+  await pairingKey().catch(() => {}); // finish moving an old key first, or it could win
+  cachedKey = Promise.resolve(await storeKey(key));
   state.needsPairing = false;
   // Drop sessions authenticated with the old key and reconnect with the new one.
   for (const c of state.conns.values()) c.ws.close();
@@ -255,11 +288,46 @@ async function setOwnSpace(on) {
 const claudeTabs = new Set(JSON.parse(localStorage.getItem("claudeTabs") ?? "[]"));
 const saveClaudeTabs = () => localStorage.setItem("claudeTabs", JSON.stringify([...claudeTabs]));
 
+// Opens a tab in Claude's container. Zen switches to its space, and the onActivated listener
+// below brings the user back to their tab. But Zen's empty start page isn't a tab to
+// extensions, so if the user is there, they need a stand-in to return to.
+async function openClaudeTab(store, url) {
+  const win = await browser.windows.getLastFocused({ windowTypes: ["normal"] });
+  const [current] = await browser.tabs.query({ active: true, windowId: win.id });
+  const standIn = current ? null : await browser.tabs.create({ url: "about:blank", active: true });
+  const tab = await browser.tabs.create({ url, cookieStoreId: store, active: false });
+  if (standIn) sleep(3000).then(() => browser.tabs.remove(standIn.id)).catch(() => {});
+  return tab;
+}
+
+// After a restart, Zen gives restored tabs an id only once their space is opened, so until
+// then no API can reach them. If Claude had tabs, open its space for a moment by adding a
+// tab there.
+let finderTab = null;
+async function findRestoredTabs(store) {
+  const known = await Promise.all([...claudeTabs].map((id) => browser.tabs.get(id).catch(() => null)));
+  if (known.every((t) => t?.cookieStoreId === store)) return; // the extension restarted, not Zen
+  if ((await browser.tabs.query({ cookieStoreId: store })).length) return; // its space is open
+  const { id } = await openClaudeTab(store, "about:blank");
+  finderTab = id;
+  for (let i = 0; i < 30; i++) {
+    const tabs = await browser.tabs.query({ cookieStoreId: store });
+    for (const t of tabs) claudeTabs.add(t.id);
+    if (tabs.some((t) => t.id === id)) break;
+    await sleep(100);
+  }
+  // Closing it while its space is still open would keep the user there.
+  sleep(3000).then(() => browser.tabs.remove(id)).catch(() => {});
+}
+let restoredTabs;
+
 // The tabs Claude may use, or null if it may use all of them.
 async function allowedTabs() {
   if (!state.ownSpace) return null;
   const store = await claudeStore();
+  await (restoredTabs ??= findRestoredTabs(store).catch(() => {}));
   for (const t of await browser.tabs.query({ cookieStoreId: store })) claudeTabs.add(t.id);
+  claudeTabs.delete(finderTab);
   const ids = [...new Set([...claudeTabs, ...state.shared])];
   const tabs = await Promise.all(ids.map((id) => browser.tabs.get(id).catch(() => null)));
   ids.forEach((id, i) => { if (tabs[i]?.cookieStoreId !== store) claudeTabs.delete(id); });
@@ -274,13 +342,17 @@ let callsRunning = 0, lastCallEnd = 0;
 const justOpened = new Set();
 browser.tabs.onCreated.addListener(async (tab) => {
   if (!state.ownSpace) return;
-  // Recorded even if it's not Claude's: allowedTabs sorts that out.
-  claudeTabs.add(tab.id);
+  claudeTabs.add(tab.id); // right away, the next call may already need it
+  if (callsRunning || Date.now() - lastCallEnd < 1500) {
+    justOpened.add(tab.id);
+    sleep(3000).then(() => justOpened.delete(tab.id));
+  }
+  if (tab.cookieStoreId !== (await claudeStore())) claudeTabs.delete(tab.id);
   saveClaudeTabs();
-  if (!callsRunning && Date.now() - lastCallEnd >= 1500) return;
-  justOpened.add(tab.id);
-  await sleep(3000);
-  justOpened.delete(tab.id);
+});
+// When Zen quits, its tabs must stay on the list: findRestoredTabs looks for them later.
+browser.tabs.onRemoved.addListener((id, { isWindowClosing }) => {
+  if (!isWindowClosing && claudeTabs.delete(id)) saveClaudeTabs();
 });
 browser.tabs.onActivated.addListener(async ({ tabId, previousTabId }) => {
   if (!justOpened.has(tabId) || previousTabId == null) return;
@@ -546,6 +618,7 @@ const SUMMARY = {
   screenshot: () => "visible area",
   tabs_context: (a) => a.all_windows ? "all windows" : "current window",
   get_page_text: () => "page text",
+  wait_for: (a) => `${a.selector ?? `“${a.text}”`}${a.gone ? " to disappear" : ""}`,
   read_console_messages: (a) => a.onlyErrors ? "errors only" : "all messages",
   read_network_requests: (a) => a.urlPattern ? `matching “${a.urlPattern}”` : "all requests",
 };
@@ -581,8 +654,8 @@ const TOOLS = {
   },
 
   async tabs_create({ url }) {
-    const where = state.ownSpace ? { cookieStoreId: await claudeStore(), active: false } : { active: true };
-    const create = async () => (await browser.tabs.create({ url: url ? normalizeUrl(url) : undefined, ...where })).id;
+    const target = url ? normalizeUrl(url) : undefined;
+    const create = async () => (await (state.ownSpace ? openClaudeTab(await claudeStore(), target) : browser.tabs.create({ url: target, active: true }))).id;
     const tabId = url ? (await navigateAndWait(create)).tabId : await create();
     return json(describeTab(await browser.tabs.get(tabId)));
   },
@@ -659,6 +732,32 @@ const TOOLS = {
   async get_page_text({ tabId, max_chars }) {
     const res = await contentOk(await resolveTab(tabId), { cmd: "page_text", max_chars });
     return text(res.text);
+  },
+
+  // Polls from here instead of watching inside the page, so it carries on across navigations.
+  async wait_for({ text: wanted, selector, gone = false, timeout = 10, tabId }) {
+    let tab = await resolveTab(tabId);
+    if (!wanted?.trim() === !selector?.trim()) throw new Error("wait_for needs either text or selector.");
+    const start = Date.now();
+    const seconds = () => `${((Date.now() - start) / 1000).toFixed(1)}s`;
+    const what = selector ? `Element ${selector}` : `Text "${wanted}"`;
+    for (;;) {
+      let res = null, unreachable = null;
+      try {
+        res = await withTimeout(content(tab, { cmd: "present", text: wanted, selector }), 5000, "the page didn't answer");
+      } catch (err) {
+        unreachable = err; // normal while a page is loading
+      }
+      if (res?.error) throw new Error(res.error);
+      // A page that's still loading may not have shown it yet, so it can't be gone.
+      if (res && (gone ? !res.found && !res.loading : res.found)) return text(`${what} ${gone ? "is gone" : "is there"} (${seconds()}).${res.line ? `\n${res.line}` : ""}`);
+      if (Date.now() - start >= timeout * 1000) {
+        throw unreachable ?? new Error(`${what} ${gone ? "is still there" : "didn't appear"} after ${seconds()}. Call read_page or screenshot to see the page.`);
+      }
+      await sleep(250);
+      if (state.paused) throw new Error("The user paused Claude in Zen.");
+      tab = await resolveTab(tab.id); // closed or no longer shared?
+    }
   },
 
   async javascript({ code, tabId }) {

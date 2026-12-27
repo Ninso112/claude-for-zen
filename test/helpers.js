@@ -39,19 +39,26 @@ export async function startBridge(t, { cwd, env } = {}) {
 
 // Loads background.js outside a browser. It may only reach the bridge on `port`, never the
 // developer's own running bridges.
-export function loadBackground({ port, key, stored = {}, local = {}, tabs = {}, executeScript, sendMessage } = {}) {
+export function loadBackground({ port, key, stored = {}, local = {}, keys = new Map(), tabs = {}, executeScript, sendMessage } = {}) {
   const event = { addListener() {}, removeListener() {} };
   const sockets = [];
+  if (key) stored.pairingKey = key;
+  // Just enough IndexedDB for background.js: one store, backed by `keys`.
+  const later = (o, event, result) => { o.result = result; setTimeout(() => o[event]()); return o; };
+  const store = { get: (k) => ({ result: keys.get(k) }), put: (v, k) => ({ result: void keys.set(k, v) }) };
+  const db = { close() {}, transaction: () => later({ objectStore: () => store }, "oncomplete") };
   const context = vm.createContext({
     browser: {
-      storage: { local: { get: async () => ({ pairingKey: key, ...stored }), set: async (v) => { Object.assign(stored, v); } } },
+      storage: { local: { get: async () => ({ ...stored }), set: async (v) => { Object.assign(stored, v); }, remove: async (k) => { delete stored[k]; } } },
       runtime: { sendMessage: async () => {}, onMessage: event, getURL: (p) => `${ORIGIN}/${p}` },
       browserAction: { setBadgeText() {}, setBadgeBackgroundColor() {} },
       contextualIdentities: { query: async () => [{ name: "Claude", cookieStoreId: "claude" }] },
       contentScripts: { register: async () => ({ unregister: async () => {} }) },
       webRequest: { onBeforeRequest: event, onCompleted: event, onErrorOccurred: event },
+      windows: { getLastFocused: async () => ({ id: 1 }) },
       tabs: { onRemoved: event, onCreated: event, onActivated: event, executeScript, sendMessage, get: async (id) => { if (!sendMessage) throw new Error(); return { id }; }, ...tabs },
     },
+    indexedDB: { open: () => later({}, "onsuccess", db) },
     localStorage: { getItem: (k) => local[k] ?? null, setItem: (k, v) => { local[k] = v; } },
     fetch: (url, opts) => (new URL(url).port === String(port) ? fetch(url, opts) : Promise.reject(new Error("blocked"))),
     WebSocket: class extends WebSocket {
@@ -64,7 +71,7 @@ export function loadBackground({ port, key, stored = {}, local = {}, tabs = {}, 
     crypto: globalThis.crypto,
     TextEncoder,
     Uint8Array, // Node's WebCrypto rejects typed arrays from another realm.
-    setTimeout,
+    setTimeout: (fn, ms) => { const t = setTimeout(fn, ms); if (ms >= 3000) t.unref(); return t; }, // don't hold up the tests
     clearTimeout,
     setInterval() {},
   });

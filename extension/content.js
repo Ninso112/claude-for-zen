@@ -506,6 +506,25 @@
     return head + (t.length > max ? t.slice(0, max) + "\n…(truncated)" : t);
   }
 
+  // Only what the user can see counts, so a hidden "Loading…" is gone.
+  function present({ text, selector }) {
+    if (selector) {
+      document.querySelector(selector); // throws if it's invalid, even on an empty page
+      for (const el of elementsIn(document)) {
+        if (el.matches(selector) && visible(el)) return { found: true, line: line(el, roleOf(el), 0) };
+      }
+      return { found: false };
+    }
+    const flat = (s) => (s ?? "").replace(/\s+/g, " ").toLowerCase();
+    const q = flat(text).trim();
+    if (flat(document.body?.innerText).includes(q)) return { found: true };
+    // innerText leaves out shadow roots.
+    for (const el of elementsIn(document)) {
+      if (el.shadowRoot && visible(el) && [...el.shadowRoot.children].some((c) => !SKIP.has(c.tagName.toUpperCase()) && flat(c.innerText).includes(q))) return { found: true };
+    }
+    return { found: false };
+  }
+
   // ---------- overlay ----------
 
   let overlayHost = null, overlay = null, idleTimer = null, hiddenForShot = false;
@@ -626,6 +645,7 @@
       return { text: head + "\n" + (text || "(no visible content)") + (truncated ? `\n…(truncated at ${max_chars} chars — use ref_id or filter: "interactive" to narrow)` : "") + (hidden ? `\n\nHidden file inputs (use file_upload):\n${hidden}` : "") };
     },
     find: ({ query }) => { pulse(); return { text: find(query) }; },
+    present: (m) => { pulse(); return { ...present(m), loading: document.readyState === "loading" }; },
     form_input: ({ ref, value }) => ({ text: formInput(ref, value) }),
     file_upload: ({ ref, files }) => ({ text: fileUpload(ref, files) }),
     page_text: ({ max_chars }) => { pulse(); return { text: pageText(max_chars) }; },

@@ -185,7 +185,7 @@ By default Claude can use every tab. Turn on **Keep Claude in its own space** in
 
 - **Your tabs are off-limits.** To let Claude use one of them, open the popup on that tab and click **Share this tab with Claude**. It stays shared until you stop sharing it, close it, or restart Zen.
 - **Separate logins.** The container has its own cookies, so Claude isn't signed in anywhere until you sign in inside one of its tabs.
-- **It works in the background.** You can keep browsing in another space. When Claude opens a tab, Zen shows its space for about a second and then returns to your tab.
+- **It works in the background.** You can keep browsing in another space. When Claude opens a tab, Zen shows its space for about a second and then returns to your tab. The same happens once after you restart Zen, when Claude looks for the tabs it had before. If you were on Zen's empty start page, you end up on one of your tabs instead.
 
 To also get a real Zen space for those tabs:
 
@@ -222,6 +222,7 @@ Running `npm run setup` again removes this setting.
 | `form_input` | Set text fields, selects, checkboxes, radios, and contenteditables by `ref`. |
 | `file_upload` | Attach files from disk to a file input by `ref`, including inputs hidden behind an upload button. |
 | `get_page_text` | Readable text of the page. |
+| `wait_for` | Wait until text or an element (CSS selector) appears or disappears, up to 30 seconds. |
 | `javascript` | Run JavaScript and return the last expression. Top-level `await` works. |
 | `read_console_messages` | Console output and uncaught errors for a tab. |
 | `read_network_requests` | Requests the tab made since it loaded. |
@@ -244,9 +245,9 @@ Claude Code ──MCP over stdio──▶ bridge (server/index.js) ◀──WebS
 ## Security
 
 - **Mutual authentication.** The bridge and the extension each prove they hold the pairing key with an HMAC-SHA256 challenge–response that uses fresh nonces in both directions. The extension ignores commands from any bridge that can't prove the key. The bridge drops any extension that can't, within 5 seconds. Other extensions, other local programs, and other users on the same machine can't pose as either side.
-- **The key stays private.** It lives in `~/.claude-for-zen/pairing-key`, inside your user profile.
+- **The key stays private.** It lives in `~/.claude-for-zen/pairing-key`, inside your user profile. The extension keeps its copy in a form that can sign but not be read back, out of reach of web pages and of code from the `javascript` tool.
 - **Websites can't reach it.** The bridge listens on `127.0.0.1` only. It accepts WebSocket connections only from `moz-extension://` origins with a loopback `Host` header, which blocks DNS-rebinding tricks. Its HTTP probe returns only `{bridge, version}`.
-- **Page scripts can't change settings.** Pairing and settings can only be changed from the popup. Code running in the page, including code from the `javascript` tool, can only press Stop.
+- **Page scripts can't loosen settings.** Pairing, resuming, and lifting the own-space limit only work from the popup. Web pages can't reach the extension's settings at all. Code from the `javascript` tool runs with some extension access, but the most it can do is restrict Claude further, for example by pausing it.
 - **Claude can be kept away from your tabs.** With [its own space](#claudes-own-space) turned on, the extension refuses every tool call for a tab that is neither in Claude's container nor shared by you. Code from the `javascript` tool can't turn this off.
 - **Passwords are masked.** `read_page` shows password fields as `••••`.
 - **Uploads are limited to folders you choose.** `file_upload` can only read non-hidden files in the folder Claude Code was started in (unless that is your home folder, a folder above it, or a drive root), plus any [folders you add](#uploading-files). Symlinks that lead elsewhere are refused. Files whose names suggest keys or passwords, such as `credentials.json` or `*.pem`, are refused too. That goes by name only, so check the file names when Claude Code asks for permission.
@@ -299,7 +300,7 @@ The browser can't capture a minimized window. Claude brings the window forward a
 <details>
 <summary><strong>Claude can't see my tabs, or says a tab "isn't available"</strong></summary>
 
-**Keep Claude in its own space** is turned on. Share the tab from the popup, or turn the switch off. If Claude can't find its own tabs after a restart of Zen, open its space once.
+**Keep Claude in its own space** is turned on. Share the tab from the popup, or turn the switch off. If Claude can't find its own tabs after a restart of Zen, check the setting from step 3 of [Claude's own space](#claudes-own-space), or open its space once.
 </details>
 
 <details>

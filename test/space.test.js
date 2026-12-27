@@ -66,3 +66,58 @@ test("turning it off clears both copies", async () => {
   await bg.run("setOwnSpace(false)");
   assert.deepEqual([stored.ownSpace, local.ownSpace], [false, ""]);
 });
+
+// After a restart, Zen only gives Claude's restored tab (id 7) an id once its space is open.
+function restarted({ local = { claudeTabs: "[2,3]" }, tabs = [] } = {}) {
+  const claude = (id) => ({ id, cookieStoreId: "claude", lastAccessed: id });
+  const created = [];
+  let open = [...tabs];
+  const bg = loadBackground({
+    stored: { ownSpace: true },
+    local,
+    tabs: {
+      query: async (q) => (q.active ? [{ id: 1 }] : open.map(claude)),
+      get: async (id) => { if (!open.includes(id)) throw new Error("Invalid tab ID"); return claude(id); },
+      create: async (o) => { created.push(o); open = [7, 8]; return claude(8); },
+      remove: async () => {},
+    },
+  });
+  const listed = async () => JSON.parse((await tool(bg, "tabs_context")).content[0].text).tabs.map((t) => t.tabId);
+  return { listed, created };
+}
+
+test("tabs from before a restart are found by opening Claude's space once", async () => {
+  const { listed, created } = restarted();
+  assert.deepEqual(await listed(), [7]); // without the tab that was only opened to look
+  assert.deepEqual(await listed(), [7]);
+  assert.equal(created.length, 1);
+  assert.equal(created[0].cookieStoreId, "claude");
+});
+
+for (const [name, options] of [
+  ["Claude had no tabs", { local: {} }],
+  ["only the extension restarted", { tabs: [2, 3] }],
+  ["Claude's space is open", { tabs: [5] }],
+]) {
+  test(`its space isn't opened if ${name}`, async () => {
+    const { listed, created } = restarted(options);
+    await listed();
+    assert.equal(created.length, 0);
+  });
+}
+
+test("on Zen's start page, the user gets a tab to return to", async () => {
+  for (const [active, expected] of [[[], [undefined, "claude"]], [[{ id: 1 }], ["claude"]]]) {
+    const created = [];
+    const bg = loadBackground({
+      stored: { ownSpace: true },
+      tabs: {
+        query: async (q) => (q.active ? active : []),
+        create: async (o) => { created.push(o.cookieStoreId); return { id: created.length }; },
+        get: async (id) => ({ id }),
+      },
+    });
+    await tool(bg, "tabs_create");
+    assert.deepEqual(created, expected);
+  }
+});
