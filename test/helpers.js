@@ -38,12 +38,12 @@ export async function startBridge(t) {
 
 // Loads background.js outside a browser. It may only reach the bridge on `port`, never the
 // developer's own running bridges.
-export function loadBackground({ port, key, executeScript } = {}) {
+export function loadBackground({ port, key, paused, executeScript } = {}) {
   const event = { addListener() {}, removeListener() {} };
   const sockets = [];
   const context = vm.createContext({
     browser: {
-      storage: { local: { get: async () => ({ pairingKey: key }) } },
+      storage: { local: { get: async () => ({ pairingKey: key, paused }), set: async () => {} } },
       runtime: { sendMessage: async () => {}, onMessage: event, getURL: (p) => `${ORIGIN}/${p}` },
       browserAction: { setBadgeText() {}, setBadgeBackgroundColor() {} },
       contentScripts: { register: async () => ({ unregister: async () => {} }) },

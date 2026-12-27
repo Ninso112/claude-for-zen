@@ -1,0 +1,26 @@
+name: Release
+on:
+  push:
+    tags: ["v*"]
+permissions:
+  contents: write
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          # No cache: a poisoned one could end up in a release.
+      - name: Check that the tag matches the version
+        run: test "$GITHUB_REF_NAME" = "v$(node -p 'require("./extension/manifest.json").version')"
+      - run: npm ci
+      - run: npm run lint
+      - run: npm test
+      - run: npm run build
+      - run: node scripts/update-manifest.mjs dist/claude-for-zen.xpi > dist/updates.json
+      # Stays a draft until every file is uploaded, so "latest" never points at half a release.
+      - run: gh release create "$GITHUB_REF_NAME" dist/claude-for-zen.xpi dist/updates.json --verify-tag --generate-notes
+        env:
+          GH_TOKEN: ${{ github.token }}

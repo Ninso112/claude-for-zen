@@ -28,6 +28,9 @@ function el(tag, cls, text) {
   return n;
 }
 
+const VERSION = browser.runtime.getManifest().version;
+$("version").textContent = `Version ${VERSION}`;
+
 let current = null;
 
 function render(state) {
@@ -53,6 +56,14 @@ function render(state) {
     row.append(icon, meta, el("div", "live-pill", "Live"));
     return row;
   }));
+
+  // The extension updates itself, the bridge doesn't, so the two can drift apart.
+  const other = state.sessions.find((s) => s.version !== VERSION);
+  $("outdated").hidden = !other;
+  if (other) {
+    $("outdated").textContent = `The bridge is version ${other.version}, this extension is ${VERSION}. ` +
+      "Run git pull and npm install in your claude-for-zen folder, then restart Claude Code.";
+  }
 
   const log = $("log");
   log.replaceChildren(...state.log.map((e) => {

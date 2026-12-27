@@ -11,7 +11,7 @@
   </p>
 
   <p>
-    <a href="https://github.com/grapedjuice/claude-for-zen/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/grapedjuice/claude-for-zen?color=d97757"></a>
+    <a href="https://github.com/Ninso112/claude-for-zen/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/grapedjuice/claude-for-zen?color=d97757"></a>
     <a href="LICENSE"><img alt="MIT License" src="https://img.shields.io/github/license/grapedjuice/claude-for-zen?color=d97757"></a>
     <img alt="Zen and Firefox" src="https://img.shields.io/badge/browser-Zen%20%7C%20Firefox-d97757">
     <img alt="MCP server" src="https://img.shields.io/badge/MCP-server-d97757">
@@ -21,11 +21,13 @@
     <a href="#installation"><strong>Install</strong></a> ·
     <a href="#usage">Usage</a> ·
     <a href="#troubleshooting">Troubleshooting</a> ·
-    <a href="https://github.com/grapedjuice/claude-for-zen/issues">Report a bug</a>
+    <a href="https://github.com/Ninso112/claude-for-zen/issues">Report a bug</a>
   </p>
 </div>
 
 > [!NOTE]
+> This is a fork of [grapedjuice/claude-for-zen](https://github.com/grapedjuice/claude-for-zen) with fixes and automatic updates.
+>
 > This is an unofficial community project. It is not made by, affiliated with, or endorsed by Anthropic.
 
 <details>
@@ -97,7 +99,7 @@ Anthropic's Claude in Chrome extension only works in Chromium browsers. Zen is b
 **1. Install the bridge and connect it to Claude Code**
 
 ```bash
-git clone https://github.com/grapedjuice/claude-for-zen.git
+git clone https://github.com/Ninso112/claude-for-zen.git
 cd claude-for-zen
 npm install
 npm run setup
@@ -113,7 +115,7 @@ npm run setup
 The extension isn't on the Mozilla add-ons store, so Zen has to be told to accept it:
 
 1. Open `about:config` in Zen, accept the warning, and set `xpinstall.signatures.required` to **`false`**.
-2. Download **[claude-for-zen.xpi](https://github.com/grapedjuice/claude-for-zen/releases/latest/download/claude-for-zen.xpi)** from the latest release.
+2. Download **[claude-for-zen.xpi](https://github.com/Ninso112/claude-for-zen/releases/latest/download/claude-for-zen.xpi)** from the latest release.
 3. Open `about:addons`, click the gear icon, choose **Install Add-on From File…**, and pick the downloaded `.xpi`.
 4. Optional: right-click the toolbar, choose **Customize Toolbar**, and pin the ✷ button.
 
@@ -127,13 +129,19 @@ Open a new Claude Code session. The popup should say **Connected to 1 Claude Cod
 
 ### Updating
 
+**The extension updates itself.** Zen checks this repository's [latest release](https://github.com/Ninso112/claude-for-zen/releases/latest) about once a day. To check right away, open `about:addons`, click the gear icon, and choose **Check for Updates**. To turn this off, open the extension's page there and set **Allow automatic updates** to **Off**. Your pairing and a pause both carry over.
+
+If you installed version 1.0.0, install the latest `.xpi` by hand once. Automatic updates start from there.
+
+**The bridge doesn't.** The popup tells you when its version no longer matches the extension. Then run:
+
 ```bash
 cd claude-for-zen
 git pull
 npm install
 ```
 
-Then download the latest `.xpi` and install it over the old one. Your pairing carries over.
+and restart Claude Code.
 
 ### Uninstalling
 
@@ -203,6 +211,7 @@ Claude Code ──MCP over stdio──▶ bridge (server/index.js) ◀──WebS
 - **Page scripts can't change settings.** Pairing and settings can only be changed from the popup. Code running in the page, including code from the `javascript` tool, can only press Stop.
 - **Passwords are masked.** `read_page` shows password fields as `••••`.
 - **Nothing leaves your machine except through Claude Code.** The extension only talks to localhost. What Claude reads is sent to Anthropic through Claude Code, as with any other tool output.
+- **Updates come from GitHub.** The extension is unsigned, so automatic updates are only as trustworthy as this repository: whoever can publish a release here can change the code running in your browser. Turn them off (see [Updating](#updating)) if you want to review each version yourself.
 - **Page content is untrusted.** A web page can contain text written to manipulate an AI (prompt injection). Claude is told to treat page content as data, not instructions. Still, keep an eye on what it does on sites you don't trust, and use **Stop** if anything looks off.
 
 <p align="right">(<a href="#readme-top">back to top</a>)</p>
@@ -273,6 +282,8 @@ npm run lint           # web-ext lint
 npm test               # needs Node.js 22 or newer
 npm run build          # writes dist/claude-for-zen.xpi
 ```
+
+To release a version, set it in `package.json`, `package-lock.json`, `extension/manifest.json` and `server/index.js`, commit, then push a matching tag such as `v1.2.0`. The release workflow builds the `.xpi` and the `updates.json` that installed extensions check.
 
 To try local changes, load `extension/manifest.json` from `about:debugging#/runtime/this-firefox` → **Load Temporary Add-on**.
 

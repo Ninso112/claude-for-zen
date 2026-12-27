@@ -10,7 +10,7 @@ const bridge = path.join(root, "server", "index.js");
 const args = process.argv.slice(2);
 const scope = args.includes("--scope") ? args[args.indexOf("--scope") + 1] : "user";
 const register = !args.includes("--no-register");
-const RELEASE = "https://github.com/grapedjuice/claude-for-zen/releases/latest/download/claude-for-zen.xpi";
+const RELEASE = "https://github.com/Ninso112/claude-for-zen/releases/latest/download/claude-for-zen.xpi";
 
 const tty = process.stdout.isTTY;
 const c = (code) => (s) => (tty ? `\x1b[${code}m${s}\x1b[0m` : s);

@@ -47,3 +47,12 @@ test("paired extension answers calls, including tools it doesn't know", { timeou
   assert.equal(unknown.isError, true);
   assert.match(unknown.content[0].text, /doesn't support "find".*[Uu]pdate/);
 });
+
+test("a stored pause still blocks calls after the extension restarts", async (t) => {
+  const { client, port, key } = await startBridge(t);
+  const bg = loadBackground({ port, key, paused: true });
+  t.after(bg.close);
+  const res = await client.callTool({ name: "tabs_context", arguments: {} });
+  assert.equal(res.isError, true);
+  assert.match(res.content[0].text, /paused/);
+});

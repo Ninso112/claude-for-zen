@@ -16,7 +16,7 @@ import os from "node:os";
 const PORTS = Array.from({ length: 10 }, (_, i) => 47321 + i);
 const CALL_TIMEOUT_MS = 60_000;
 const CONNECT_WAIT_MS = 8_000;
-const VERSION = "1.0.0";
+const VERSION = "1.1.0";
 
 const log = (...a) => process.stderr.write(`[zen-bridge] ${a.join(" ")}\n`);
 
