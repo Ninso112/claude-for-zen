@@ -5,13 +5,16 @@
 
   // ---------- element refs ----------
 
+  // Runs in the top frame, and in iframes once a tool needs them. A ref from an iframe carries
+  // the frame's id (ref_<frame>_<n>), so that background.js knows where to send it.
+  const FRAME = window === window.top ? 0 : browser.runtime.getFrameId(window);
   let refSeq = 0;
   const refOf = new WeakMap();
   const byRef = new Map();
   function refFor(el) {
     let r = refOf.get(el);
     if (!r) {
-      r = `ref_${++refSeq}`;
+      r = FRAME ? `ref_${FRAME}_${++refSeq}` : `ref_${++refSeq}`;
       refOf.set(el, r);
       byRef.set(r, new WeakRef(el));
     }
@@ -174,6 +177,29 @@
     return found;
   }
 
+  // ---------- iframes ----------
+
+  const isFrame = (el) => el?.tagName === "IFRAME" || el?.tagName === "FRAME";
+
+  // Iframes under root that the user can see, not counting tracking pixels.
+  function childFrames(root) {
+    return [root, ...elementsIn(root)].filter((el) => {
+      if (!isFrame(el) || !visible(el)) return false;
+      const r = el.getBoundingClientRect();
+      return r.width >= 10 && r.height >= 10;
+    }).map((el) => ({ id: browser.runtime.getFrameId(el), line: line(el, "iframe", 0) }));
+  }
+
+  // A point in this frame, as the iframe's own page counts it.
+  function pointInside(el, x, y) {
+    const r = el.getBoundingClientRect(), cs = getComputedStyle(el);
+    // The ratio is only different from 1 if the iframe is scaled by CSS.
+    return [
+      ((x - r.left) * el.offsetWidth) / r.width - el.clientLeft - parseFloat(cs.paddingLeft),
+      ((y - r.top) * el.offsetHeight) / r.height - el.clientTop - parseFloat(cs.paddingTop),
+    ];
+  }
+
   // ---------- geometry & synthetic input ----------
 
   function centerOf(el) {
@@ -189,7 +215,7 @@
     overlayHost && (overlayHost.style.display = "none");
     let el = document.elementFromPoint(x, y);
     overlayHost && (overlayHost.style.display = "");
-    // Descend into open shadow roots and same-origin iframes are not followed.
+    // Descend into open shadow roots. Iframes are up to computer().
     while (el?.shadowRoot) {
       const inner = el.shadowRoot.elementFromPoint(x, y);
       if (!inner || inner === el) break;
@@ -220,7 +246,7 @@
 
   function mouse(el, type, x, y, extra = {}) {
     const Ctor = type.startsWith("pointer") ? PointerEvent : MouseEvent;
-    el.dispatchEvent(new Ctor(type, {
+    return el.dispatchEvent(new Ctor(type, {
       bubbles: true, cancelable: true, composed: true, view: window,
       clientX: x, clientY: y, screenX: x + screenX, screenY: y + screenY,
       pointerId: 1, pointerType: "mouse", isPrimary: true, ...extra,
@@ -262,6 +288,95 @@
       if (el.select) el.select();
       else getSelection().selectAllChildren(block);
     }
+  }
+
+  // ---------- drag and drop ----------
+
+  const pause = (ms) => new Promise((r) => setTimeout(r, ms));
+  const DRAG_STEPS = 8; // few, because timers in background tabs only fire once a second
+
+  function draggableAt(el) {
+    for (let n = el; n; n = n.parentElement ?? n.getRootNode().host) if (n.draggable) return n;
+    return null;
+  }
+
+  // toEl stands in for points outside the viewport.
+  async function drag(el, x, y, toX, toY, toEl) {
+    if (el.tagName === "INPUT" && el.type === "range") return dragRange(el, toX, toY);
+    const target = (px, py) => elementAt(px, py) ?? toEl ?? el;
+    const path = Array.from({ length: DRAG_STEPS }, (_, i) => [x + ((toX - x) * (i + 1)) / DRAG_STEPS, y + ((toY - y) * (i + 1)) / DRAG_STEPS]);
+    const held = { button: 0, buttons: 1, detail: 1 };
+    hover(el, x, y);
+    mouse(el, "pointerdown", x, y, held);
+    if (mouse(el, "mousedown", x, y, held)) focusable(el)?.focus({ preventScroll: true });
+    const source = draggableAt(el);
+    if (source) {
+      const dropped = await dragNative(source, x, y, path, target);
+      if (dropped !== null) return dropped;
+    }
+    let over = el;
+    for (const [px, py] of path) {
+      await pause(20);
+      const next = target(px, py);
+      if (next !== over) {
+        mouse(over, "pointerout", px, py, held);
+        mouse(over, "mouseout", px, py, held);
+        mouse(next, "pointerover", px, py, held);
+        mouse(next, "mouseover", px, py, held);
+        over = next;
+      }
+      mouse(over, "pointermove", px, py, { ...held, button: -1 });
+      mouse(over, "mousemove", px, py, held);
+      showCursor(px, py);
+    }
+    await pause(80); // let the page catch up with the last move
+    mouse(over, "pointerup", toX, toY, { ...held, buttons: 0 });
+    mouse(over, "mouseup", toX, toY, { ...held, buttons: 0 });
+    return `Dragged ${describe(el)} to ${describe(over)}. Check the page: some sites ignore simulated dragging. If a slider didn't move, focus it and press arrow keys.`;
+  }
+
+  // HTML drag and drop (draggable="true"). Returns null if the page cancels it, which means
+  // that it follows the pointer itself.
+  async function dragNative(source, x, y, path, target) {
+    // window.* builds the objects in the page's realm; otherwise the page can't read them.
+    const dataTransfer = new window.DataTransfer();
+    dataTransfer.effectAllowed = "all";
+    const fire = (el, type, px, py, cancelable = true) => el.dispatchEvent(new window.DragEvent(type, {
+      bubbles: true, cancelable, composed: true, view: window, clientX: px, clientY: py, screenX: px + screenX, screenY: py + screenY, buttons: 1, dataTransfer,
+    }));
+    if (!fire(source, "dragstart", x, y)) return null;
+    mouse(source, "pointercancel", x, y);
+    let over = null, accepted = false;
+    for (const [px, py] of path) {
+      await pause(20);
+      fire(source, "drag", px, py);
+      const next = target(px, py);
+      if (next !== over) {
+        fire(next, "dragenter", px, py);
+        if (over) fire(over, "dragleave", px, py, false);
+        over = next;
+      }
+      accepted = !fire(over, "dragover", px, py); // canceling it is how a page accepts a drop
+      showCursor(px, py);
+    }
+    const [toX, toY] = path.at(-1);
+    if (accepted) fire(over, "drop", toX, toY);
+    else fire(over, "dragleave", toX, toY, false);
+    fire(source, "dragend", toX, toY, false);
+    return accepted ? `Dragged ${describe(source)} onto ${describe(over)}.` : `Dragged ${describe(source)} to ${describe(over)}, but the page doesn't accept a drop there.`;
+  }
+
+  // The browser only moves a slider's thumb for real input, so set the value it would get.
+  function dragRange(el, toX, toY) {
+    const r = el.getBoundingClientRect(), cs = getComputedStyle(el);
+    const min = Number(el.min || 0), max = Number(el.max || 100);
+    let part = r.height > r.width ? (r.bottom - toY) / r.height : (toX - r.left) / r.width;
+    if (r.height <= r.width && cs.direction === "rtl") part = 1 - part;
+    // The browser rounds it to the step.
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(el, min + Math.min(1, Math.max(0, part)) * (max - min));
+    el.dispatchEvent(new Event("input", { bubbles: true }));
+    el.dispatchEvent(new Event("change", { bubbles: true }));
+    return `Moved ${describe(el)} to ${el.value}.`;
   }
 
   const KEY_ALIASES = { return: "Enter", enter: "Enter", esc: "Escape", escape: "Escape", tab: "Tab", backspace: "Backspace", delete: "Delete", del: "Delete", space: " ", up: "ArrowUp", down: "ArrowDown", left: "ArrowLeft", right: "ArrowRight", arrowup: "ArrowUp", arrowdown: "ArrowDown", arrowleft: "ArrowLeft", arrowright: "ArrowRight", home: "Home", end: "End", pageup: "PageUp", pagedown: "PageDown", page_up: "PageUp", page_down: "PageDown" };
@@ -325,9 +440,6 @@
 
   function typeText(str) {
     const el = activeEl();
-    if (el?.tagName === "IFRAME" || el?.tagName === "FRAME") {
-      throw new Error("The focused field is inside an iframe, which this extension can't type into yet. Try form_input or javascript on the frame's document if it's same-origin.");
-    }
     if (!el || el === document.body || !isTextField(el)) {
       throw new Error("No text field is focused. Click the input first (or use form_input with a ref).");
     }
@@ -349,8 +461,13 @@
     return document.scrollingElement;
   }
 
-  function computer({ action, point, ref, text, direction, amount }) {
-    let el = null, x, y;
+  // Returns the text for Claude, or { frame, point, to } if this belongs into an iframe.
+  async function computer({ action, point, ref, to, toRef, text, direction, amount, here }) {
+    let el = null, x, y, toEl = null;
+    if (toRef) {
+      toEl = elFor(toRef);
+      centerOf(toEl); // scrolls it into view, before the start is measured
+    }
     if (ref) {
       el = elFor(ref);
       ({ x, y } = centerOf(el));
@@ -358,10 +475,14 @@
       [x, y] = point;
       el = elementAt(x, y);
     }
-    const needsTarget = ["left_click", "right_click", "double_click", "triple_click", "hover", "scroll_to"].includes(action);
+    const needsTarget = ["left_click", "right_click", "double_click", "triple_click", "hover", "scroll_to", "left_click_drag"].includes(action);
     if (needsTarget && !el) throw new Error(ref ? `Could not find ${ref}.` : point ? `Nothing at (${Math.round(x)}, ${Math.round(y)}) — it may be outside the viewport.` : `${action} needs a coordinate or ref.`);
     if (x != null) showCursor(x, y, action !== "hover");
     else pulse();
+    const inside = point ? el : /^(type|key)$/.test(action) && !ref ? activeEl() : null;
+    if (isFrame(inside) && !here) {
+      return { frame: browser.runtime.getFrameId(inside), point: point && pointInside(inside, x, y), to: to && pointInside(inside, ...to) };
+    }
 
     switch (action) {
       case "left_click": click(el, x, y, 1); return `Clicked ${describe(el)}.`;
@@ -369,6 +490,14 @@
       case "triple_click": click(el, x, y, 3); return `Triple-clicked ${describe(el)}.`;
       case "right_click": click(el, x, y, 1, 2); return `Right-clicked ${describe(el)}.`;
       case "hover": hover(el, x, y); return `Hovering over ${describe(el)}.`;
+      case "left_click_drag": {
+        if (toEl) {
+          const r = toEl.getBoundingClientRect();
+          to = [r.left + r.width / 2, r.top + r.height / 2];
+        }
+        if (!to) throw new Error("left_click_drag needs to_coordinate or to_ref.");
+        return drag(el, x, y, ...to, toEl);
+      }
       case "scroll_to": el.scrollIntoView({ block: "center", behavior: "instant" }); return `Scrolled ${describe(el)} into view.`;
       case "type": {
         if (el) click(el, x, y, 1);
@@ -386,7 +515,10 @@
         const vertical = dir === "up" || dir === "down";
         const target = scrollableAt(el ?? document.body, vertical);
         const px = (amount ?? 3) * 100 * (dir === "up" || dir === "left" ? -1 : 1);
+        const before = target.scrollTop + target.scrollLeft;
         target.scrollBy({ top: vertical ? px : 0, left: vertical ? 0 : px, behavior: "instant" });
+        // Like in the browser, the page around an iframe scrolls if the iframe can't.
+        if (FRAME && !ref && target.scrollTop + target.scrollLeft === before) return { outside: true };
         const se = document.scrollingElement;
         return `Scrolled ${dir}. Page scroll is now ${Math.round(se.scrollTop)}/${Math.round(se.scrollHeight - innerHeight)}px.`;
       }
@@ -568,8 +700,8 @@
         <div class="cursor"></div>
         <div class="pill">
           <svg class="mark" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 1.5l1.9 6.4 6.4-2.6-4.1 5.5 5.6 3.7-6.7.3.9 6.7L12 16l-4 5.5.9-6.7-6.7-.3 5.6-3.7-4.1-5.5 6.4 2.6z"/></svg>
-          <span>Claude is working in this tab</span>
-          <button type="button">Stop</button>
+          <span></span>
+          <button type="button"></button>
         </div>
       </div>`;
     overlay = {
@@ -577,6 +709,8 @@
       cursor: root.querySelector(".cursor"),
       root,
     };
+    root.querySelector(".pill span").textContent = browser.i18n.getMessage("overlayWorking");
+    root.querySelector("button").textContent = browser.i18n.getMessage("overlayStop");
     root.querySelector("button").addEventListener("click", () => {
       browser.runtime.sendMessage({ type: "setPaused", paused: true });
       setOverlay("off");
@@ -586,7 +720,7 @@
   }
 
   function pulse() {
-    if (hiddenForShot) return;
+    if (hiddenForShot || FRAME) return; // background.js shows it in the top frame
     const o = ensureOverlay();
     o.wrap.classList.add("on");
     clearTimeout(idleTimer);
@@ -596,6 +730,7 @@
   function showCursor(x, y, rippleToo) {
     pulse();
     const o = overlay;
+    if (!o) return;
     o.cursor.classList.add("shown");
     o.cursor.style.left = `${x}px`;
     o.cursor.style.top = `${y}px`;
@@ -634,21 +769,30 @@
       setOverlay(mode);
       return { w: innerWidth, h: innerHeight, dpr: devicePixelRatio };
     },
-    computer: (m) => ({ text: computer(m) }),
+    computer: async (m) => {
+      const res = await computer(m);
+      return typeof res === "string" ? { text: res } : res;
+    },
+    frames: ({ ref_id }) => ({ frames: childFrames(ref_id ? elFor(ref_id) : document.documentElement) }),
+    page_size: () => {
+      const root = document.documentElement;
+      return { w: Math.max(root.scrollWidth, root.clientWidth), h: Math.max(root.scrollHeight, document.body?.scrollHeight ?? 0, innerHeight) };
+    },
     read_page: ({ filter, ref_id, max_chars = 50000 }) => {
       pulse();
       const root = ref_id ? elFor(ref_id) : document.body ?? document.documentElement;
       const { text, truncated } = buildTree(root, filter === "interactive", max_chars);
       const hidden = hiddenFileInputs(root).map((el) => line(el, "button", 0)).join("\n");
       const se = document.scrollingElement;
-      const head = `Title: ${document.title}\nURL: ${location.href}\nViewport: ${innerWidth}x${innerHeight}, scrolled ${Math.round(se.scrollTop)}/${Math.round(se.scrollHeight - innerHeight)}px\n`;
-      return { text: head + "\n" + (text || "(no visible content)") + (truncated ? `\n…(truncated at ${max_chars} chars — use ref_id or filter: "interactive" to narrow)` : "") + (hidden ? `\n\nHidden file inputs (use file_upload):\n${hidden}` : "") };
+      const head = FRAME ? `URL: ${location.href}\n`
+        : `Title: ${document.title}\nURL: ${location.href}\nViewport: ${innerWidth}x${innerHeight}, scrolled ${Math.round(se.scrollTop)}/${Math.round(se.scrollHeight - innerHeight)}px\n`;
+      return { empty: !text && !hidden, text: head + "\n" + (text || "(no visible content)") + (truncated ? `\n…(truncated at ${max_chars} chars — use ref_id or filter: "interactive" to narrow)` : "") + (hidden ? `\n\nHidden file inputs (use file_upload):\n${hidden}` : "") };
     },
-    find: ({ query }) => { pulse(); return { text: find(query) }; },
+    find: ({ query }) => { pulse(); const text = find(query); return { text, empty: text.startsWith("No elements matching") }; },
     present: (m) => { pulse(); return { ...present(m), loading: document.readyState === "loading" }; },
     form_input: ({ ref, value }) => ({ text: formInput(ref, value) }),
     file_upload: ({ ref, files }) => ({ text: fileUpload(ref, files) }),
-    page_text: ({ max_chars }) => { pulse(); return { text: pageText(max_chars) }; },
+    page_text: ({ max_chars }) => { pulse(); return { text: pageText(max_chars), empty: !document.body?.innerText?.trim() }; },
     console: ({ onlyErrors, pattern, limit = 100, clear }) => {
       const consoleBuf = window.__zenConsole?.buf;
       if (!consoleBuf) return { notHooked: true };
@@ -662,10 +806,6 @@
 
   browser.runtime.onMessage.addListener((msg) => {
     if (!msg?.zen || !handlers[msg.cmd]) return;
-    try {
-      return Promise.resolve(handlers[msg.cmd](msg));
-    } catch (err) {
-      return Promise.resolve({ error: String(err?.message ?? err) });
-    }
+    return (async () => handlers[msg.cmd](msg))().catch((err) => ({ error: String(err?.message ?? err) }));
   });
 })();

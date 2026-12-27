@@ -10,6 +10,9 @@ import vm from "node:vm";
 const root = path.resolve(import.meta.dirname, "..");
 export const readExtension = (file) => fs.readFileSync(path.join(root, "extension", file), "utf8");
 
+const MESSAGES = JSON.parse(readExtension("_locales/en/messages.json"));
+export const i18n = { getMessage: (key, values = []) => (MESSAGES[key]?.message ?? "").replace(/\$(\d)/g, (_, n) => values[n - 1] ?? "") };
+
 const ORIGIN = "moz-extension://test";
 export const openSocket = (port) => new WebSocket(`ws://127.0.0.1:${port}`, { origin: ORIGIN });
 
@@ -49,6 +52,7 @@ export function loadBackground({ port, key, stored = {}, local = {}, keys = new 
   const db = { close() {}, transaction: () => later({ objectStore: () => store }, "oncomplete") };
   const context = vm.createContext({
     browser: {
+      i18n,
       storage: { local: { get: async () => ({ ...stored }), set: async (v) => { Object.assign(stored, v); }, remove: async (k) => { delete stored[k]; } } },
       runtime: { sendMessage: async () => {}, onMessage: event, getURL: (p) => `${ORIGIN}/${p}` },
       browserAction: { setBadgeText() {}, setBadgeBackgroundColor() {} },

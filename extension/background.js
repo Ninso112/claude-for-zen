@@ -5,17 +5,21 @@
 const PORTS = Array.from({ length: 10 }, (_, i) => 47321 + i);
 const MAX_SHOT_EDGE = 1456;
 const MAX_SHOT_PIXELS = 1_150_000;
+const MAX_PAGE_SHOTS = 8;
+const MAX_FRAMES = 30;
 const LOG_LIMIT = 60;
+const RESTRICTIONS = ["paused", "ownSpace", "readOnly"];
 
 const state = {
   paused: false,
   ownSpace: false, // Claude may only use tabs in its own container, plus shared ones
+  readOnly: false, // Claude may look, but not act on pages
   shared: new Set(), // tab ids the user shared with Claude; forgotten on restart
   needsPairing: false,
   conns: new Map(), // port -> { ws, session, cwd, pid, since }
   log: [], // newest first
 };
-// Pause and own space must survive a restart, such as the one after an automatic update.
+// These restrictions must survive a restart, such as the one after an automatic update.
 // Code from the javascript tool can write storage.local but not this page's localStorage,
 // and clearing the browsing history wipes localStorage only. So each is kept in both, and
 // either copy is enough to keep a restriction in place.
@@ -24,8 +28,8 @@ function saveRestriction(name, on) {
   localStorage.setItem(name, on ? "1" : "");
   return browser.storage.local.set({ [name]: on });
 }
-const settingsLoaded = browser.storage.local.get(["paused", "ownSpace"]).then((s) => {
-  for (const name of ["paused", "ownSpace"]) state[name] ||= !!s[name] || localStorage.getItem(name) === "1";
+const settingsLoaded = browser.storage.local.get(RESTRICTIONS).then((s) => {
+  for (const name of RESTRICTIONS) state[name] ||= !!s[name] || localStorage.getItem(name) === "1";
   broadcast();
 });
 const connecting = new Set();
@@ -193,6 +197,7 @@ function snapshot() {
   return {
     paused: state.paused,
     ownSpace: state.ownSpace,
+    readOnly: state.readOnly,
     shared: [...state.shared],
     needsPairing: state.needsPairing,
     sessions: [...state.conns.entries()].map(([port, c]) => ({ port, session: c.session, cwd: c.cwd, version: c.version, since: c.since })),
@@ -246,6 +251,8 @@ browser.runtime.onMessage.addListener((msg, sender) => {
     return Promise.resolve(snapshot());
   }
   if (msg?.type === "setOwnSpace") return setOwnSpace(!!msg.on).then(snapshot);
+  if (msg?.type === "setReadOnly") return saveRestriction("readOnly", !!msg.on).then(broadcast).then(snapshot);
+  if (msg?.type === "closeClaudeTabs") return closeClaudeTabs();
   if (msg?.type === "shareTab") {
     if (msg.on) state.shared.add(msg.tabId);
     else state.shared.delete(msg.tabId);
@@ -335,6 +342,20 @@ async function allowedTabs() {
   return tabs.filter((t) => t && (t.cookieStoreId === store || state.shared.has(t.id)));
 }
 
+// For the popup. Returns how many tabs it closed.
+async function closeClaudeTabs() {
+  callsRunning++; // looking for restored tabs may switch spaces, see below
+  try {
+    const store = await claudeStore();
+    const ids = ((await allowedTabs()) ?? []).filter((t) => t.cookieStoreId === store && !state.shared.has(t.id)).map((t) => t.id);
+    await browser.tabs.remove(ids);
+    return ids.length;
+  } finally {
+    callsRunning--;
+    lastCallEnd = Date.now();
+  }
+}
+
 // Zen switches to Claude's space whenever a tab opens there, even in the background. If
 // Claude caused that, bring the user back to the tab they were on.
 const SPACE_SWITCH_MS = 400; // Zen ignores a switch back while its own is still animating.
@@ -410,25 +431,73 @@ async function resolveTab(tabId) {
   return tab;
 }
 
-async function content(tab, msg) {
-  const send = () => browser.tabs.sendMessage(tab.id, { zen: true, ...msg }, { frameId: 0 });
+async function content(tab, msg, frameId = 0) {
+  const send = () => browser.tabs.sendMessage(tab.id, { zen: true, ...msg }, { frameId });
   try {
     return await send();
   } catch (err) {
     if (!/Receiving end does not exist|Could not establish connection/i.test(String(err?.message ?? err))) throw err;
     try {
-      await browser.tabs.executeScript(tab.id, { file: "/content.js", runAt: "document_start" });
+      await browser.tabs.executeScript(tab.id, { file: "/content.js", runAt: "document_start", frameId, matchAboutBlank: true });
     } catch {
+      if (frameId) throw new Error("Can't access this iframe, or it's no longer on the page. Call read_page or find again for fresh refs.");
       throw new Error(`Can't access this page (${tab.url}). Browser-internal pages like about: and the add-ons store are off-limits to extensions.`);
     }
     return await send();
   }
 }
 
-async function contentOk(tab, msg) {
-  const res = await content(tab, msg);
+async function contentOk(tab, msg, frameId) {
+  const res = await content(tab, msg, frameId);
   if (res?.error) throw new Error(res.error);
   return res;
+}
+
+// ---------- iframes ----------
+
+// The frame a ref belongs to: ref_<frame>_<n>, or ref_<n> in the top frame.
+const frameOf = (ref) => Number(/^ref_(\d+)_\d+$/.exec(ref ?? "")?.[1] ?? 0);
+
+// For everything but the frame that was asked for: one that can't be read is left out.
+const askFrame = (tab, msg, frameId) => withTimeout(content(tab, msg, frameId), 2000, "iframe").then((res) => (res?.error ? null : res), () => null);
+
+// The visible iframes below a frame (or below an element in it), nested ones too.
+async function framesBelow(tab, frameId = 0, ref_id) {
+  const found = [];
+  for (let next = { id: frameId, ref_id }, i = 0; next; next = found[i++]) {
+    const res = await askFrame(tab, { cmd: "frames", ref_id: next.ref_id }, next.id);
+    found.push(...(res?.frames ?? []).slice(0, MAX_FRAMES - found.length));
+  }
+  return found;
+}
+
+// Asks a frame and all iframes below it, and puts their texts one after the other.
+async function readFrames(tab, msg, maxChars = 50000) {
+  const frameId = frameOf(msg.ref_id);
+  const main = await contentOk(tab, { ...msg, max_chars: maxChars }, frameId);
+  let out = main.empty ? "" : main.text;
+  for (const frame of await framesBelow(tab, frameId, msg.ref_id)) {
+    const left = maxChars - out.length;
+    if (left < 200) {
+      out += "\n…(more iframes left out — raise max_chars, or pass an iframe's ref as ref_id)";
+      break;
+    }
+    const res = await askFrame(tab, { ...msg, ref_id: undefined, max_chars: left }, frame.id);
+    if (res && !res.empty) out += `${out && "\n\n"}Inside ${frame.line.replace(/^- /, "")}:\n${res.text}`;
+  }
+  return out || main.text;
+}
+
+// What `present` in content.js says, for the page and its iframes together.
+async function presentAnywhere(tab, msg) {
+  const page = await withTimeout(content(tab, msg), 5000, "the page didn't answer");
+  if (page?.error || page?.found) return page;
+  for (const { id } of await framesBelow(tab)) {
+    const res = await askFrame(tab, msg, id);
+    if (res?.found) return res;
+    if (res?.loading) page.loading = true;
+  }
+  return page;
 }
 
 // Runs `start` (which triggers a navigation and returns the tab id) and waits for that
@@ -481,20 +550,29 @@ function loadImage(dataUrl) {
   });
 }
 
+// Runs fn(viewport) while the overlay is hidden. The viewport is null if the page can't be reached.
+async function withoutOverlay(tab, fn) {
+  let vp = null;
+  try { vp = await withTimeout(content(tab, { cmd: "overlay", mode: "hide" }), 3000, "overlay"); } catch {}
+  await sleep(60);
+  try {
+    return await fn(vp);
+  } finally {
+    if (vp) content(tab, { cmd: "overlay", mode: "show" }).catch(() => {});
+  }
+}
+
 async function capture(tab) {
   if (!tab.active && !state.ownSpace) {
     await browser.tabs.update(tab.id, { active: true });
     await sleep(250);
   }
-  let vp = null;
-  try { vp = await withTimeout(content(tab, { cmd: "overlay", mode: "hide" }), 3000, "overlay"); } catch {}
-  await sleep(60);
   // captureTab also works on background tabs, so the user isn't pulled into Claude's space.
   const shoot = () => (state.ownSpace ? browser.tabs.captureTab(tab.id, { format: "png" }) : browser.tabs.captureVisibleTab(tab.windowId, { format: "png" }));
   const grab = () => withTimeout(shoot(), 10000,
     "Zen didn't paint the tab in time — is the window minimized?");
-  let dataUrl;
-  try {
+  return withoutOverlay(tab, async (vp) => {
+    let dataUrl;
     try {
       dataUrl = await grab();
     } catch (err) {
@@ -504,12 +582,30 @@ async function capture(tab) {
       await sleep(400);
       dataUrl = await grab();
     }
-  } finally {
-    if (vp) content(tab, { cmd: "overlay", mode: "show" }).catch(() => {});
-  }
-  const img = await loadImage(dataUrl);
-  const cssW = vp?.w ?? img.naturalWidth / (vp?.dpr ?? 1);
-  return { img, cssW };
+    const img = await loadImage(dataUrl);
+    const cssW = vp?.w ?? img.naturalWidth / (vp?.dpr ?? 1);
+    return { img, cssW };
+  });
+}
+
+// The whole page in slices, because a single image would be scaled down until it's unreadable.
+async function fullPage(tab) {
+  const { w, h } = await contentOk(tab, { cmd: "page_size" });
+  const zoomed = await browser.tabs.getZoom(tab.id); // captureTab multiplies its scale by this
+  const covered = Math.min(h, MAX_PAGE_SHOTS * MAX_SHOT_EDGE);
+  const images = await withoutOverlay(tab, async () => {
+    const shots = [];
+    for (let y = 0; y < covered; y += MAX_SHOT_EDGE) {
+      const height = Math.min(MAX_SHOT_EDGE, covered - y);
+      const scale = fit(w, MAX_SHOT_EDGE)[0] / w / zoomed;
+      const url = await withTimeout(browser.tabs.captureTab(tab.id, { format: "jpeg", quality: 85, rect: { x: 0, y, width: w, height }, scale }), 6000,
+        "Zen didn't paint the page in time — is the window minimized?");
+      shots.push({ type: "image", data: url.split(",")[1], mimeType: "image/jpeg" });
+    }
+    return shots;
+  });
+  const cut = covered < h ? ` Only the first ${covered} of ${h}px are shown; use get_page_text or scroll for the rest.` : "";
+  return { content: [...images, { type: "text", text: `Full page of tab ${tab.id} in ${images.length} image(s) from top to bottom, for reading only: their coordinates can't be clicked.${cut} "${tab.title}" — ${tab.url}` }] };
 }
 
 function toJpeg(img, sx, sy, sw, sh, w, h) {
@@ -603,30 +699,42 @@ function formatValue(v) {
 
 // ---------- tools ----------
 
+// Shown in the popup, so in the user's language.
+const t = (key, ...values) => browser.i18n.getMessage(key, values.map(String));
+const place = (ref, point) => ref ?? (point ? `(${point.join(", ")})` : "");
 const SUMMARY = {
   navigate: (a) => a.url,
-  tabs_create: (a) => a.url ?? "new tab",
-  computer: (a) => [a.action.replace(/_/g, " "), a.ref ?? (a.coordinate ? `(${a.coordinate.join(", ")})` : ""), a.text ? `“${a.text.slice(0, 40)}”` : ""].filter(Boolean).join(" "),
+  tabs_create: (a) => a.url ?? t("sum_new_tab"),
+  computer: (a) => [t(`action_${a.action}`), place(a.ref, a.coordinate), a.action === "left_click_drag" ? `→ ${place(a.to_ref, a.to_coordinate)}` : "", a.text ? `“${a.text.slice(0, 40)}”` : ""].filter(Boolean).join(" "),
   find: (a) => `“${a.query}”`,
   form_input: (a) => `${a.ref} = ${String(a.value).slice(0, 40)}`,
   file_upload: (a) => a.files.map((f) => f.name).join(", "),
   javascript: (a) => a.code.slice(0, 60),
-  tabs_close: (a) => `tab ${a.tabId}`,
-  tabs_select: (a) => `tab ${a.tabId}`,
+  tabs_close: (a) => t("sum_tab", a.tabId),
+  tabs_select: (a) => t("sum_tab", a.tabId),
   resize_window: (a) => `${a.width}×${a.height}`,
-  read_page: (a) => a.filter === "interactive" ? "interactive elements" : "full page",
-  screenshot: () => "visible area",
-  tabs_context: (a) => a.all_windows ? "all windows" : "current window",
-  get_page_text: () => "page text",
-  wait_for: (a) => `${a.selector ?? `“${a.text}”`}${a.gone ? " to disappear" : ""}`,
-  read_console_messages: (a) => a.onlyErrors ? "errors only" : "all messages",
-  read_network_requests: (a) => a.urlPattern ? `matching “${a.urlPattern}”` : "all requests",
+  read_page: (a) => t(a.filter === "interactive" ? "sum_interactive" : "sum_full_page"),
+  screenshot: (a) => t(a.full_page ? "sum_full_page" : "sum_visible"),
+  tabs_context: (a) => t(a.all_windows ? "sum_all_windows" : "sum_this_window"),
+  get_page_text: () => t("sum_page_text"),
+  wait_for: (a) => (a.gone ? t("sum_gone", a.selector ?? `“${a.text}”`) : a.selector ?? `“${a.text}”`),
+  read_console_messages: (a) => t(a.onlyErrors ? "sum_errors" : "sum_all_messages"),
+  read_network_requests: (a) => a.urlPattern ? `“${a.urlPattern}”` : t("sum_all_requests"),
 };
+
+// What's still allowed in read-only mode. Anything not listed, like a new tool, is refused.
+const READ_ONLY_TOOLS = new Set(["tabs_context", "tabs_create", "tabs_close", "tabs_select", "navigate", "screenshot", "read_page", "find",
+  "get_page_text", "wait_for", "read_console_messages", "read_network_requests", "resize_window"]);
+const READ_ONLY_ACTIONS = new Set(["scroll", "scroll_to", "wait", "screenshot", "zoom"]);
+const readsOnly = (name, args) => READ_ONLY_TOOLS.has(name) || (name === "computer" && READ_ONLY_ACTIONS.has(args.action));
 
 async function runTool(name, args, session) {
   try { await settingsLoaded; } catch { return { error: "Couldn't load the extension's settings. Ask the user to restart Zen." }; }
   if (state.paused) {
     return { error: "The user paused Claude in Zen. Ask them to resume it from the Claude for Zen toolbar button." };
+  }
+  if (state.readOnly && !readsOnly(name, args)) {
+    return { error: "The user set Claude to read-only in Zen: you can open, read, scroll and capture pages, but not click, type, fill in forms, upload files or run JavaScript. If the task needs that, ask them to turn it off from the Claude for Zen toolbar button." };
   }
   const entry = { session, tool: name, summary: SUMMARY[name]?.(args) ?? "" };
   callsRunning++;
@@ -687,8 +795,9 @@ const TOOLS = {
     return text(`${loaded ? "Loaded" : "Still loading (timed out waiting)"}: "${t.title}" — ${t.url}`);
   },
 
-  async screenshot({ tabId }) {
-    return screenshot(await resolveTab(tabId));
+  async screenshot({ tabId, full_page }) {
+    const tab = await resolveTab(tabId);
+    return full_page ? fullPage(tab) : screenshot(tab);
   },
 
   async computer(args) {
@@ -701,8 +810,21 @@ const TOOLS = {
       return text(`Waited ${args.duration ?? 1}s.`);
     }
     const k = shotScale.get(tab.id) ?? 1;
-    const point = args.coordinate ? args.coordinate.map((v) => v * k) : null;
-    const res = await contentOk(tab, { cmd: "computer", action, point, ref: args.ref, text: args.text, direction: args.scroll_direction, amount: args.scroll_amount });
+    const css = (point) => (point ? point.map((v) => v * k) : null);
+    const msg = { cmd: "computer", action, point: css(args.coordinate), ref: args.ref, to: css(args.to_coordinate), toRef: args.to_ref, text: args.text, direction: args.scroll_direction, amount: args.scroll_amount };
+    let frame = frameOf(args.ref);
+    if (action === "left_click_drag" && (args.to_ref ? frameOf(args.to_ref) !== frame : frame)) {
+      throw new Error("Can't drag between an iframe and the rest of the page. Inside an iframe, give both ends as refs or both as coordinates.");
+    }
+    if (frame) content(tab, { cmd: "overlay", mode: "pulse" }).catch(() => {});
+    let res = await contentOk(tab, msg, frame);
+    // The target is inside an iframe: hand over until its own frame does the work.
+    for (let depth = 0; res.frame && depth < 10; depth++) {
+      frame = res.frame;
+      res = await contentOk(tab, { ...msg, point: res.point, to: res.to }, frame);
+    }
+    if (res.outside) res = await contentOk(tab, { ...msg, here: true });
+    if (!res.text) throw new Error("Couldn't reach the iframe this belongs to.");
     // Give the page a moment to react (navigation, re-render) before the next step.
     await sleep(action === "hover" || action === "scroll" ? 150 : 350);
     return text(res.text);
@@ -710,28 +832,25 @@ const TOOLS = {
 
   async read_page({ tabId, filter, ref_id, max_chars }) {
     const tab = await resolveTab(tabId);
-    const res = await contentOk(tab, { cmd: "read_page", filter, ref_id, max_chars });
-    return text(res.text);
+    return text(await readFrames(tab, { cmd: "read_page", filter, ref_id }, max_chars));
   },
 
   async find({ query, tabId }) {
-    const res = await contentOk(await resolveTab(tabId), { cmd: "find", query });
-    return text(res.text);
+    return text(await readFrames(await resolveTab(tabId), { cmd: "find", query }));
   },
 
   async form_input({ ref, value, tabId }) {
-    const res = await contentOk(await resolveTab(tabId), { cmd: "form_input", ref, value });
+    const res = await contentOk(await resolveTab(tabId), { cmd: "form_input", ref, value }, frameOf(ref));
     return text(res.text);
   },
 
   async file_upload({ ref, files, tabId }) {
-    const res = await contentOk(await resolveTab(tabId), { cmd: "file_upload", ref, files });
+    const res = await contentOk(await resolveTab(tabId), { cmd: "file_upload", ref, files }, frameOf(ref));
     return text(res.text);
   },
 
   async get_page_text({ tabId, max_chars }) {
-    const res = await contentOk(await resolveTab(tabId), { cmd: "page_text", max_chars });
-    return text(res.text);
+    return text(await readFrames(await resolveTab(tabId), { cmd: "page_text" }, max_chars));
   },
 
   // Polls from here instead of watching inside the page, so it carries on across navigations.
@@ -744,7 +863,7 @@ const TOOLS = {
     for (;;) {
       let res = null, unreachable = null;
       try {
-        res = await withTimeout(content(tab, { cmd: "present", text: wanted, selector }), 5000, "the page didn't answer");
+        res = await presentAnywhere(tab, { cmd: "present", text: wanted, selector });
       } catch (err) {
         unreachable = err; // normal while a page is loading
       }

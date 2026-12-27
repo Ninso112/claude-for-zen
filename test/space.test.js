@@ -121,3 +121,20 @@ test("on Zen's start page, the user gets a tab to return to", async () => {
     assert.deepEqual(created, expected);
   }
 });
+
+test("closing Claude's tabs leaves the user's alone, shared ones too", async () => {
+  const removed = [];
+  const bg = loadBackground({
+    stored: { ownSpace: true },
+    local: { claudeTabs: "[2,3]" },
+    tabs: {
+      query: async () => TABS.filter((t) => t.id === 1),
+      get: async (id) => TABS.find((t) => t.id === id),
+      remove: async (ids) => { removed.push(...ids); },
+    },
+  });
+  await bg.run("settingsLoaded");
+  bg.run("state.shared.add(1)");
+  assert.equal(await bg.run("closeClaudeTabs()"), 2);
+  assert.deepEqual(removed, [2, 3]);
+});

@@ -1,13 +1,13 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { JSDOM } from "jsdom";
-import { readExtension } from "./helpers.js";
+import { i18n, readExtension } from "./helpers.js";
 
 function loadPage(t, html) {
   const { window } = new JSDOM(html, { runScripts: "outside-only", pretendToBeVisual: true });
   t.after(() => window.close());
   let listener;
-  window.browser = { runtime: { onMessage: { addListener: (fn) => (listener = fn) }, sendMessage() {} } };
+  window.browser = { i18n, runtime: { onMessage: { addListener: (fn) => (listener = fn) }, sendMessage() {} } };
   window.eval(readExtension("content.js"));
   return { document: window.document, send: (msg) => listener({ zen: true, ...msg }) };
 }
@@ -56,4 +56,13 @@ test("present finds visible text and elements, in shadow roots too", async (t) =
   assert.equal(await found({ selector: ".busy" }), false);
   assert.match((await send({ cmd: "present", selector: "button" })).line, /button "Done" \[ref_\d+\]/);
   assert.ok((await send({ cmd: "present", selector: "((" })).error);
+});
+
+test("left_click_drag moves a slider", async (t) => {
+  const { document, send } = loadPage(t, "<input type=range min=0 max=50 step=5 aria-label=Volume>");
+  const slider = document.querySelector("input");
+  slider.getBoundingClientRect = () => ({ left: 100, right: 300, top: 0, bottom: 20, width: 200, height: 20 });
+  const ref = (await send({ cmd: "find", query: "volume" })).text.match(/ref_\d+/)[0];
+  assert.match((await send({ cmd: "computer", action: "left_click_drag", ref, to: [220, 10] })).text, /to 30\./);
+  assert.match((await send({ cmd: "computer", action: "left_click_drag", ref, to: [900, 10] })).text, /to 50\./);
 });

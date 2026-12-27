@@ -6,7 +6,8 @@ import { loadBackground } from "./helpers.js";
 function setup(...answers) {
   let checks = 0;
   const bg = loadBackground({
-    sendMessage: async () => {
+    sendMessage: async (_tab, { cmd }) => {
+      if (cmd === "frames") return { frames: [] };
       const a = answers[Math.min(checks++, answers.length - 1)];
       if (a instanceof Error) throw a;
       return a;

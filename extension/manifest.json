@@ -2,7 +2,8 @@
   "manifest_version": 2,
   "name": "Claude for Zen",
   "version": "1.3.0",
-  "description": "Unofficial: let Claude Code see and control Zen — tabs, clicks, typing, screenshots and page reading.",
+  "description": "__MSG_description__",
+  "default_locale": "en",
   "browser_specific_settings": {
     "gecko": {
       "id": "claude-for-zen@local",

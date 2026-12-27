@@ -24,21 +24,21 @@
     </div>
     <div class="titles">
       <h1>Claude for Zen</h1>
-      <p id="status" class="status"><span class="dot"></span><span id="status-text" class="ellipsis">Looking for Claude Code…</span></p>
+      <p id="status" class="status"><span class="dot"></span><span id="status-text" class="ellipsis"></span></p>
     </div>
-    <label class="switch" title="Allow Claude to control Zen">
-      <input id="allow" type="checkbox" checked>
+    <label class="switch" data-i18n-title="allow">
+      <input id="allow" type="checkbox" checked data-i18n-aria-label="allow">
       <span class="track"><span class="thumb"></span></span>
     </label>
   </header>
 
   <section id="pair" class="card pair" hidden>
-    <h3>Pair with Claude Code</h3>
-    <p class="muted">In your <code>claude-for-zen</code> folder, run this once and paste the key it prints. It proves to each side that the other is genuine.</p>
+    <h3 data-i18n="pairTitle"></h3>
+    <p class="muted" data-i18n="pairInfo"><code>claude-for-zen</code></p>
     <pre>npm run pair</pre>
     <form id="pair-form">
-      <input id="pair-key" type="password" autocomplete="off" spellcheck="false" placeholder="Pairing key" aria-label="Pairing key">
-      <button type="submit">Pair</button>
+      <input id="pair-key" type="password" autocomplete="off" spellcheck="false" data-i18n-placeholder="pairKey" data-i18n-aria-label="pairKey">
+      <button type="submit" data-i18n="pairButton"></button>
     </form>
     <p id="pair-error" class="error" role="alert"></p>
   </section>
@@ -49,39 +49,49 @@
 
   <section class="card space">
     <label class="row">
-      <span>Keep Claude in its own space</span>
+      <span data-i18n="ownSpace"></span>
       <span class="switch">
         <input id="own-space" type="checkbox">
         <span class="track"><span class="thumb"></span></span>
       </span>
     </label>
     <div id="space-info" hidden>
-      <p class="muted">Claude can only use tabs in the “Claude” container. <a href="https://github.com/Ninso112/claude-for-zen#claudes-own-space" target="_blank" rel="noopener">Set up the space</a></p>
+      <p class="muted" data-i18n="ownSpaceInfo"><a href="https://github.com/Ninso112/claude-for-zen#claudes-own-space" target="_blank" rel="noopener" data-i18n="ownSpaceSetup"></a></p>
       <button id="share" class="link" type="button" hidden></button>
+      <button id="close-tabs" class="link" type="button" data-i18n="closeTabs"></button>
+      <p id="closed" class="muted" role="status"></p>
     </div>
     <p id="space-error" class="error" role="alert"></p>
+    <label class="row">
+      <span data-i18n="readOnly"></span>
+      <span class="switch">
+        <input id="read-only" type="checkbox">
+        <span class="track"><span class="thumb"></span></span>
+      </span>
+    </label>
+    <p id="read-only-info" class="muted" data-i18n="readOnlyInfo" hidden></p>
   </section>
 
   <section class="activity">
     <div class="section-head">
-      <h2>Activity</h2>
-      <button id="clear" class="link" type="button">Clear</button>
+      <h2 data-i18n="activity"></h2>
+      <button id="clear" class="link" type="button" data-i18n="clear"></button>
     </div>
     <ol id="log"></ol>
     <div id="empty" class="empty">
-      <p>No actions yet.</p>
-      <p class="muted">Ask Claude Code to do something in Zen, like “summarize my GitHub notifications”.</p>
+      <p data-i18n="empty"></p>
+      <p class="muted" data-i18n="emptyHint"></p>
     </div>
   </section>
 
   <details id="setup">
-    <summary>Setup &amp; pairing</summary>
-    <p class="muted">In your <code>claude-for-zen</code> folder, register the bridge with Claude Code once, then restart Claude Code:</p>
+    <summary data-i18n="setup"></summary>
+    <p class="muted" data-i18n="setupInfo"><code>claude-for-zen</code></p>
     <pre>npm install
 npm run setup</pre>
-    <p class="muted">Running sessions are found automatically. <a href="https://github.com/Ninso112/claude-for-zen#readme" target="_blank" rel="noopener">Setup guide</a></p>
+    <p class="muted" data-i18n="setupFound"><a href="https://github.com/Ninso112/claude-for-zen#readme" target="_blank" rel="noopener" data-i18n="setupGuide"></a></p>
     <p id="version" class="muted"></p>
-    <button id="show-pair" class="link" type="button">Enter a new pairing key…</button>
+    <button id="show-pair" class="link" type="button" data-i18n="pairAgain"></button>
   </details>
 
   <script src="popup.js"></script>

@@ -1,0 +1,245 @@
+{
+  "lang": {
+    "message": "en"
+  },
+  "description": {
+    "message": "Unofficial: let Claude Code see and control Zen — tabs, clicks, typing, screenshots and page reading."
+  },
+  "overlayWorking": {
+    "message": "Claude is working in this tab"
+  },
+  "overlayStop": {
+    "message": "Stop"
+  },
+  "allow": {
+    "message": "Allow Claude to control Zen"
+  },
+  "statusSearching": {
+    "message": "Waiting for Claude Code…"
+  },
+  "statusPaused": {
+    "message": "Paused — Claude can't control Zen"
+  },
+  "statusOne": {
+    "message": "Connected to 1 Claude Code session"
+  },
+  "statusMany": {
+    "message": "Connected to $1 Claude Code sessions"
+  },
+  "statusPairing": {
+    "message": "Needs pairing with Claude Code"
+  },
+  "live": {
+    "message": "Live"
+  },
+  "pairTitle": {
+    "message": "Pair with Claude Code"
+  },
+  "pairInfo": {
+    "message": "In your {0} folder, run this once and paste the key it prints. It proves to each side that the other is genuine."
+  },
+  "pairKey": {
+    "message": "Pairing key"
+  },
+  "pairButton": {
+    "message": "Pair"
+  },
+  "pairInvalid": {
+    "message": "That doesn't look like a pairing key (64 hex characters)."
+  },
+  "pairAgain": {
+    "message": "Enter a new pairing key…"
+  },
+  "outdated": {
+    "message": "The bridge is version $1, this extension is $2. Run npm run update in your claude-for-zen folder, then restart Claude Code."
+  },
+  "ownSpace": {
+    "message": "Keep Claude in its own space"
+  },
+  "ownSpaceInfo": {
+    "message": "Claude can only use tabs in the “Claude” container. {0}"
+  },
+  "ownSpaceSetup": {
+    "message": "Set up the space"
+  },
+  "share": {
+    "message": "Share this tab with Claude"
+  },
+  "unshare": {
+    "message": "Stop sharing this tab"
+  },
+  "closeTabs": {
+    "message": "Close all of Claude's tabs"
+  },
+  "closedNone": {
+    "message": "Claude has no tabs open."
+  },
+  "closedOne": {
+    "message": "Closed 1 tab."
+  },
+  "closedMany": {
+    "message": "Closed $1 tabs."
+  },
+  "readOnly": {
+    "message": "Read-only"
+  },
+  "readOnlyInfo": {
+    "message": "Claude can open and read pages, but not click, type, upload files or run scripts."
+  },
+  "activity": {
+    "message": "Activity"
+  },
+  "clear": {
+    "message": "Clear"
+  },
+  "empty": {
+    "message": "No actions yet."
+  },
+  "emptyHint": {
+    "message": "Ask Claude Code to do something in Zen, like “summarize my GitHub notifications”."
+  },
+  "setup": {
+    "message": "Setup & pairing"
+  },
+  "setupInfo": {
+    "message": "In your {0} folder, register the bridge with Claude Code once, then restart Claude Code:"
+  },
+  "setupFound": {
+    "message": "Running sessions are found automatically. {0}"
+  },
+  "setupGuide": {
+    "message": "Setup guide"
+  },
+  "version": {
+    "message": "Version $1"
+  },
+  "now": {
+    "message": "now"
+  },
+  "tool_navigate": {
+    "message": "Navigate"
+  },
+  "tool_computer": {
+    "message": "Interact"
+  },
+  "tool_screenshot": {
+    "message": "Screenshot"
+  },
+  "tool_read_page": {
+    "message": "Read page"
+  },
+  "tool_get_page_text": {
+    "message": "Read text"
+  },
+  "tool_wait_for": {
+    "message": "Wait for"
+  },
+  "tool_find": {
+    "message": "Find"
+  },
+  "tool_tabs_context": {
+    "message": "List tabs"
+  },
+  "tool_tabs_create": {
+    "message": "New tab"
+  },
+  "tool_tabs_close": {
+    "message": "Close tab"
+  },
+  "tool_tabs_select": {
+    "message": "Switch tab"
+  },
+  "tool_resize_window": {
+    "message": "Resize window"
+  },
+  "tool_javascript": {
+    "message": "Run script"
+  },
+  "tool_read_console_messages": {
+    "message": "Console"
+  },
+  "tool_read_network_requests": {
+    "message": "Network"
+  },
+  "tool_form_input": {
+    "message": "Fill field"
+  },
+  "tool_file_upload": {
+    "message": "Attach file"
+  },
+  "action_left_click": {
+    "message": "click"
+  },
+  "action_right_click": {
+    "message": "right click"
+  },
+  "action_double_click": {
+    "message": "double click"
+  },
+  "action_triple_click": {
+    "message": "triple click"
+  },
+  "action_left_click_drag": {
+    "message": "drag"
+  },
+  "action_hover": {
+    "message": "hover"
+  },
+  "action_type": {
+    "message": "type"
+  },
+  "action_key": {
+    "message": "key"
+  },
+  "action_scroll": {
+    "message": "scroll"
+  },
+  "action_scroll_to": {
+    "message": "scroll to"
+  },
+  "action_wait": {
+    "message": "wait"
+  },
+  "action_screenshot": {
+    "message": "screenshot"
+  },
+  "action_zoom": {
+    "message": "zoom"
+  },
+  "sum_new_tab": {
+    "message": "new tab"
+  },
+  "sum_tab": {
+    "message": "tab $1"
+  },
+  "sum_interactive": {
+    "message": "interactive elements"
+  },
+  "sum_full_page": {
+    "message": "full page"
+  },
+  "sum_visible": {
+    "message": "visible area"
+  },
+  "sum_all_windows": {
+    "message": "all windows"
+  },
+  "sum_this_window": {
+    "message": "current window"
+  },
+  "sum_page_text": {
+    "message": "page text"
+  },
+  "sum_gone": {
+    "message": "$1 to disappear"
+  },
+  "sum_errors": {
+    "message": "errors only"
+  },
+  "sum_all_messages": {
+    "message": "all messages"
+  },
+  "sum_all_requests": {
+    "message": "all requests"
+  }
+}

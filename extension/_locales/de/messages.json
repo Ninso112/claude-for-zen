@@ -1,0 +1,245 @@
+{
+  "lang": {
+    "message": "de"
+  },
+  "description": {
+    "message": "Inoffiziell: Claude Code sieht und steuert Zen – Tabs, Klicks, Texteingaben, Screenshots und Seiteninhalte."
+  },
+  "overlayWorking": {
+    "message": "Claude arbeitet in diesem Tab"
+  },
+  "overlayStop": {
+    "message": "Stopp"
+  },
+  "allow": {
+    "message": "Claude darf Zen steuern"
+  },
+  "statusSearching": {
+    "message": "Warte auf Claude Code…"
+  },
+  "statusPaused": {
+    "message": "Pausiert – kein Zugriff auf Zen"
+  },
+  "statusOne": {
+    "message": "Mit 1 Sitzung verbunden"
+  },
+  "statusMany": {
+    "message": "Mit $1 Sitzungen verbunden"
+  },
+  "statusPairing": {
+    "message": "Noch nicht gekoppelt"
+  },
+  "live": {
+    "message": "Live"
+  },
+  "pairTitle": {
+    "message": "Mit Claude Code koppeln"
+  },
+  "pairInfo": {
+    "message": "Führe das einmal im Ordner {0} aus und füge den angezeigten Schlüssel hier ein. Er beweist beiden Seiten, dass die andere echt ist."
+  },
+  "pairKey": {
+    "message": "Schlüssel"
+  },
+  "pairButton": {
+    "message": "Koppeln"
+  },
+  "pairInvalid": {
+    "message": "Das ist kein gültiger Schlüssel (64 Zeichen, 0–9 und a–f)."
+  },
+  "pairAgain": {
+    "message": "Neuen Schlüssel eingeben…"
+  },
+  "outdated": {
+    "message": "Die Bridge hat Version $1, diese Erweiterung $2. Führe im Ordner claude-for-zen „npm run update“ aus und starte Claude Code neu."
+  },
+  "ownSpace": {
+    "message": "Claude in eigenem Space halten"
+  },
+  "ownSpaceInfo": {
+    "message": "Claude kann nur Tabs im Container „Claude“ nutzen. {0}"
+  },
+  "ownSpaceSetup": {
+    "message": "Space einrichten"
+  },
+  "share": {
+    "message": "Diesen Tab für Claude freigeben"
+  },
+  "unshare": {
+    "message": "Freigabe dieses Tabs beenden"
+  },
+  "closeTabs": {
+    "message": "Alle Tabs von Claude schließen"
+  },
+  "closedNone": {
+    "message": "Claude hat keine offenen Tabs."
+  },
+  "closedOne": {
+    "message": "1 Tab geschlossen."
+  },
+  "closedMany": {
+    "message": "$1 Tabs geschlossen."
+  },
+  "readOnly": {
+    "message": "Nur lesen"
+  },
+  "readOnlyInfo": {
+    "message": "Claude kann Seiten öffnen und lesen, aber nicht klicken, tippen, Dateien hochladen oder Skripte ausführen."
+  },
+  "activity": {
+    "message": "Aktivität"
+  },
+  "clear": {
+    "message": "Leeren"
+  },
+  "empty": {
+    "message": "Noch keine Aktionen."
+  },
+  "emptyHint": {
+    "message": "Bitte Claude Code um etwas in Zen, zum Beispiel „Fasse meine GitHub-Benachrichtigungen zusammen“."
+  },
+  "setup": {
+    "message": "Einrichtung & Kopplung"
+  },
+  "setupInfo": {
+    "message": "Registriere die Bridge einmal im Ordner {0} bei Claude Code und starte Claude Code danach neu:"
+  },
+  "setupFound": {
+    "message": "Laufende Sitzungen werden automatisch gefunden. {0}"
+  },
+  "setupGuide": {
+    "message": "Anleitung (Englisch)"
+  },
+  "version": {
+    "message": "Version $1"
+  },
+  "now": {
+    "message": "jetzt"
+  },
+  "tool_navigate": {
+    "message": "Navigieren"
+  },
+  "tool_computer": {
+    "message": "Bedienen"
+  },
+  "tool_screenshot": {
+    "message": "Screenshot"
+  },
+  "tool_read_page": {
+    "message": "Seite lesen"
+  },
+  "tool_get_page_text": {
+    "message": "Text lesen"
+  },
+  "tool_wait_for": {
+    "message": "Warten auf"
+  },
+  "tool_find": {
+    "message": "Suchen"
+  },
+  "tool_tabs_context": {
+    "message": "Tabs auflisten"
+  },
+  "tool_tabs_create": {
+    "message": "Neuer Tab"
+  },
+  "tool_tabs_close": {
+    "message": "Tab schließen"
+  },
+  "tool_tabs_select": {
+    "message": "Tab wechseln"
+  },
+  "tool_resize_window": {
+    "message": "Fenstergröße ändern"
+  },
+  "tool_javascript": {
+    "message": "Skript ausführen"
+  },
+  "tool_read_console_messages": {
+    "message": "Konsole"
+  },
+  "tool_read_network_requests": {
+    "message": "Netzwerk"
+  },
+  "tool_form_input": {
+    "message": "Feld ausfüllen"
+  },
+  "tool_file_upload": {
+    "message": "Datei anhängen"
+  },
+  "action_left_click": {
+    "message": "Klick"
+  },
+  "action_right_click": {
+    "message": "Rechtsklick"
+  },
+  "action_double_click": {
+    "message": "Doppelklick"
+  },
+  "action_triple_click": {
+    "message": "Dreifachklick"
+  },
+  "action_left_click_drag": {
+    "message": "Ziehen"
+  },
+  "action_hover": {
+    "message": "Zeigen"
+  },
+  "action_type": {
+    "message": "Tippen"
+  },
+  "action_key": {
+    "message": "Taste"
+  },
+  "action_scroll": {
+    "message": "Scrollen"
+  },
+  "action_scroll_to": {
+    "message": "Scrollen zu"
+  },
+  "action_wait": {
+    "message": "Warten"
+  },
+  "action_screenshot": {
+    "message": "Screenshot"
+  },
+  "action_zoom": {
+    "message": "Zoom"
+  },
+  "sum_new_tab": {
+    "message": "neuer Tab"
+  },
+  "sum_tab": {
+    "message": "Tab $1"
+  },
+  "sum_interactive": {
+    "message": "bedienbare Elemente"
+  },
+  "sum_full_page": {
+    "message": "ganze Seite"
+  },
+  "sum_visible": {
+    "message": "sichtbarer Bereich"
+  },
+  "sum_all_windows": {
+    "message": "alle Fenster"
+  },
+  "sum_this_window": {
+    "message": "aktuelles Fenster"
+  },
+  "sum_page_text": {
+    "message": "Seitentext"
+  },
+  "sum_gone": {
+    "message": "Verschwinden von $1"
+  },
+  "sum_errors": {
+    "message": "nur Fehler"
+  },
+  "sum_all_messages": {
+    "message": "alle Meldungen"
+  },
+  "sum_all_requests": {
+    "message": "alle Anfragen"
+  }
+}

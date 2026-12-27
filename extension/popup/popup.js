@@ -6,16 +6,21 @@ const ICON_FOR = {
   find: "find", tabs_context: "tabs", tabs_create: "tabs", tabs_close: "tabs", tabs_select: "tabs", resize_window: "tabs",
   javascript: "code", read_console_messages: "code", read_network_requests: "code", form_input: "form", file_upload: "form",
 };
-const LABEL = {
-  navigate: "Navigate", computer: "Interact", screenshot: "Screenshot", read_page: "Read page", get_page_text: "Read text", wait_for: "Wait for",
-  find: "Find", tabs_context: "List tabs", tabs_create: "New tab", tabs_close: "Close tab", tabs_select: "Switch tab",
-  resize_window: "Resize window", javascript: "Run script", read_console_messages: "Console", read_network_requests: "Network",
-  form_input: "Fill field", file_upload: "Attach file",
-};
+const t = (key, ...values) => browser.i18n.getMessage(key, values.map(String));
 
-function ago(t) {
-  const s = Math.round((Date.now() - t) / 1000);
-  if (s < 5) return "now";
+// Fills in the texts from _locales. {0} in a message stands for the element's first child.
+document.documentElement.lang = t("lang");
+for (const node of document.querySelectorAll("[data-i18n]")) {
+  const children = [...node.children];
+  node.replaceChildren(...t(node.dataset.i18n).split(/(\{\d\})/).map((part) => (/^\{\d\}$/.test(part) ? children[part[1]] : part)));
+}
+for (const attr of ["title", "placeholder", "aria-label"]) {
+  for (const node of document.querySelectorAll(`[data-i18n-${attr}]`)) node.setAttribute(attr, t(node.getAttribute(`data-i18n-${attr}`)));
+}
+
+function ago(time) {
+  const s = Math.round((Date.now() - time) / 1000);
+  if (s < 5) return t("now");
   if (s < 60) return `${s}s`;
   if (s < 3600) return `${Math.floor(s / 60)}m`;
   return `${Math.floor(s / 3600)}h`;
@@ -29,7 +34,7 @@ function el(tag, cls, text) {
 }
 
 const VERSION = browser.runtime.getManifest().version;
-$("version").textContent = `Version ${VERSION}`;
+$("version").textContent = t("version", VERSION);
 
 let current = null;
 
@@ -41,9 +46,9 @@ function render(state) {
   const status = $("status");
   status.className = "status " + (state.paused ? "paused" : n ? "live" : pairing ? "pairing" : "searching");
   $("status-text").textContent = state.paused
-    ? "Paused — Claude can't control Zen"
-    : n ? `Connected to ${n} Claude Code session${n > 1 ? "s" : ""}`
-    : pairing ? "Needs pairing with Claude Code" : "Waiting for Claude Code…";
+    ? t("statusPaused")
+    : n ? t(n > 1 ? "statusMany" : "statusOne", n)
+    : t(pairing ? "statusPairing" : "statusSearching");
   $("allow").checked = !state.paused;
 
   $("sessions").replaceChildren(...state.sessions.map((s) => {
@@ -53,7 +58,7 @@ function render(state) {
     icon.append(svgIcon("terminal"));
     const meta = el("div", "meta");
     meta.append(el("div", "name ellipsis", s.session), el("div", "path ellipsis", shortPath(s.cwd)));
-    row.append(icon, meta, el("div", "live-pill", "Live"));
+    row.append(icon, meta, el("div", "live-pill", t("live")));
     return row;
   }));
 
@@ -61,12 +66,13 @@ function render(state) {
   const other = state.sessions.find((s) => s.version !== VERSION);
   $("outdated").hidden = !other;
   if (other) {
-    $("outdated").textContent = `The bridge is version ${other.version}, this extension is ${VERSION}. ` +
-      "Run npm run update in your claude-for-zen folder, then restart Claude Code.";
+    $("outdated").textContent = t("outdated", other.version, VERSION);
   }
 
   $("own-space").checked = state.ownSpace;
   $("space-info").hidden = !state.ownSpace;
+  $("read-only").checked = state.readOnly;
+  $("read-only-info").hidden = !state.readOnly;
   renderShare(state);
 
   const log = $("log");
@@ -76,7 +82,7 @@ function render(state) {
     const icon = el("div", "tool-icon");
     icon.append(svgIcon(ICON_FOR[e.tool] ?? "computer"));
     const what = el("div", "what");
-    what.append(el("div", "tool ellipsis", LABEL[e.tool] ?? e.tool), el("div", "detail ellipsis", e.ok ? (e.summary || "") : e.error));
+    what.append(el("div", "tool ellipsis", t(`tool_${e.tool}`) || e.tool), el("div", "detail ellipsis", e.ok ? (e.summary || "") : e.error));
     li.append(icon, what, el("div", "when", ago(e.t)));
     return li;
   }));
@@ -96,7 +102,7 @@ async function renderShare(state) {
   const [claude] = await browser.contextualIdentities.query({ name: "Claude" });
   shareTab = tab && tab.cookieStoreId !== claude?.cookieStoreId ? { tabId: tab.id, on: !state.shared.includes(tab.id) } : null;
   $("share").hidden = !shareTab;
-  if (shareTab) $("share").textContent = shareTab.on ? "Share this tab with Claude" : "Stop sharing this tab";
+  if (shareTab) $("share").textContent = t(shareTab.on ? "share" : "unshare");
 }
 
 function svgIcon(name) {
@@ -119,6 +125,10 @@ $("pair-form").addEventListener("submit", async (e) => {
   e.preventDefault();
   const err = $("pair-error");
   err.textContent = "";
+  if (!/^[0-9a-f]{64}$/i.test($("pair-key").value.trim())) {
+    err.textContent = t("pairInvalid");
+    return;
+  }
   try {
     render(await browser.runtime.sendMessage({ type: "setPairingKey", key: $("pair-key").value }));
     $("pair-key").value = "";
@@ -145,6 +155,13 @@ $("own-space").addEventListener("change", async (e) => {
     $("space-error").textContent = String(ex?.message ?? ex);
     render(current);
   }
+});
+$("read-only").addEventListener("change", async (e) => {
+  render(await browser.runtime.sendMessage({ type: "setReadOnly", on: e.target.checked }));
+});
+$("close-tabs").addEventListener("click", async () => {
+  const n = await browser.runtime.sendMessage({ type: "closeClaudeTabs" });
+  $("closed").textContent = t(n > 1 ? "closedMany" : n ? "closedOne" : "closedNone", n);
 });
 $("share").addEventListener("click", async () => {
   render(await browser.runtime.sendMessage({ type: "shareTab", ...shareTab }));
