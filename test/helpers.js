@@ -1,0 +1,70 @@
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
+import { WebSocket } from "ws";
+import crypto from "node:crypto";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import vm from "node:vm";
+
+const root = path.resolve(import.meta.dirname, "..");
+export const readExtension = (file) => fs.readFileSync(path.join(root, "extension", file), "utf8");
+
+const ORIGIN = "moz-extension://test";
+export const openSocket = (port) => new WebSocket(`ws://127.0.0.1:${port}`, { origin: ORIGIN });
+
+// Starts the real bridge with a throwaway key, so a developer's own pairing isn't touched.
+export async function startBridge(t) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "zen-bridge-test-"));
+  const key = crypto.randomBytes(32).toString("hex");
+  const keyFile = path.join(dir, "key");
+  fs.writeFileSync(keyFile, key);
+  const transport = new StdioClientTransport({
+    command: process.execPath,
+    args: [path.join(root, "server", "index.js")],
+    env: { ...process.env, ZEN_CLAUDE_KEY_FILE: keyFile },
+    stderr: "pipe",
+  });
+  let stderr = "";
+  transport.stderr.on("data", (d) => (stderr += d));
+  const client = new Client({ name: "test", version: "0" });
+  t.after(async () => {
+    await client.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+  await client.connect(transport);
+  return { client, key, port: Number(stderr.match(/127\.0\.0\.1:(\d+)/)[1]) };
+}
+
+// Loads background.js outside a browser. It may only reach the bridge on `port`, never the
+// developer's own running bridges.
+export function loadBackground({ port, key, executeScript } = {}) {
+  const event = { addListener() {}, removeListener() {} };
+  const sockets = [];
+  const context = vm.createContext({
+    browser: {
+      storage: { local: { get: async () => ({ pairingKey: key }) } },
+      runtime: { sendMessage: async () => {}, onMessage: event, getURL: (p) => `${ORIGIN}/${p}` },
+      browserAction: { setBadgeText() {}, setBadgeBackgroundColor() {} },
+      contentScripts: { register: async () => ({ unregister: async () => {} }) },
+      webRequest: { onBeforeRequest: event, onCompleted: event, onErrorOccurred: event },
+      tabs: { onRemoved: event, executeScript },
+    },
+    fetch: (url, opts) => (new URL(url).port === String(port) ? fetch(url, opts) : Promise.reject(new Error("blocked"))),
+    WebSocket: class extends WebSocket {
+      constructor(url) {
+        super(url, { origin: ORIGIN });
+        sockets.push(this);
+      }
+    },
+    navigator: { userAgent: "test" },
+    crypto: globalThis.crypto,
+    TextEncoder,
+    Uint8Array, // Node's WebCrypto rejects typed arrays from another realm.
+    setTimeout,
+    clearTimeout,
+    setInterval() {},
+  });
+  vm.runInContext(readExtension("background.js"), context);
+  return { context, forget: (tool) => vm.runInContext(`delete TOOLS.${tool}`, context), close: () => sockets.forEach((s) => s.terminate()) };
+}

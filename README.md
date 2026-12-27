@@ -264,11 +264,13 @@ extension/        Firefox WebExtension (Manifest V2)
   popup/          toolbar popup
 server/index.js   MCP server + localhost WebSocket bridge
 scripts/setup.mjs one-time setup (register + pair)
+test/             bridge, script runner and page search tests
 ```
 
 ```bash
 npm install
 npm run lint           # web-ext lint
+npm test               # needs Node.js 22 or newer
 npm run build          # writes dist/claude-for-zen.xpi
 ```
 
@@ -281,7 +283,7 @@ To try local changes, load `extension/manifest.json` from `about:debugging#/runt
 Issues and pull requests are welcome.
 
 1. Fork the repo and create a branch: `git checkout -b fix/something`
-2. Make your change, run `npm run lint`, and try it in Zen.
+2. Make your change, run `npm run lint` and `npm test`, and try it in Zen.
 3. Commit and open a pull request that describes what changed and how you tested it.
 
 <p align="right">(<a href="#readme-top">back to top</a>)</p>

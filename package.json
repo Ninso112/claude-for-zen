@@ -29,7 +29,8 @@
     "setup": "node scripts/setup.mjs",
     "pair": "node server/index.js --pair",
     "build": "web-ext build --source-dir extension --artifacts-dir dist --filename claude-for-zen.xpi --overwrite-dest",
-    "lint": "web-ext lint --source-dir extension"
+    "lint": "web-ext lint --source-dir extension",
+    "test": "node --test test/*.test.js"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.32.2",
@@ -37,6 +38,7 @@
     "zod": "^4.6.7"
   },
   "devDependencies": {
+    "jsdom": "^31.3.0",
     "web-ext": "^9.0.0"
   },
   "overrides": {
