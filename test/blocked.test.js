@@ -109,8 +109,9 @@ test("where code ran, requests to blocked sites are stopped, whichever came firs
 
 test("requests from and to blocked sites aren't listed", async () => {
   const bg = load();
-  bg.run(`for (const [url, documentUrl] of [["https://shop.com/a", "https://shop.com/"], ["https://bank.com/b", "https://shop.com/"], ["https://cdn.net/c", "https://bank.com/"]]) pushRequest({ tabId: 2, method: "GET", type: "image", url, documentUrl }, { status: 200 })`);
-  assert.equal(await bg.call("read_network_requests", { tabId: 2 }), "GET 200 image https://shop.com/a");
+  bg.run(`for (const [url, documentUrl] of [["https://shop.com/a", "https://shop.com/"], ["https://bank.com/b", "https://shop.com/"], ["https://cdn.net/c", "https://bank.com/"]]) pushRequest({ tabId: 2, requestId: "7", timeStamp: 1, method: "GET", type: "image", url, documentUrl }, { status: 200 })`);
+  assert.equal(await bg.call("read_network_requests", { tabId: 2 }), "[7] GET 200 image 0ms https://shop.com/a");
+  assert.doesNotMatch(await bg.call("read_network_requests", { tabId: 2, id: 7 }), /bank|cdn/);
 });
 
 test("in screenshots, iframes are hidden unless they answered", async () => {

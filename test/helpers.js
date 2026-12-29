@@ -42,7 +42,7 @@ export async function startBridge(t, { cwd, env } = {}) {
 
 // Loads background.js outside a browser. It may only reach the bridge on `port`, never the
 // developer's own running bridges.
-export function loadBackground({ port, key, webRequest, stored = {}, local = {}, keys = new Map(), tabs = {}, executeScript, sendMessage } = {}) {
+export function loadBackground({ port, key, webRequest, stored = {}, local = {}, keys = new Map(), tabs = {}, executeScript = async () => [], sendMessage } = {}) {
   const event = { addListener() {}, removeListener() {}, hasListener: () => false };
   const sockets = [];
   if (key) stored.pairingKey = key;
@@ -58,7 +58,7 @@ export function loadBackground({ port, key, webRequest, stored = {}, local = {},
       browserAction: { setBadgeText() {}, setBadgeBackgroundColor() {} },
       contextualIdentities: { query: async () => [{ name: "Claude", cookieStoreId: "claude" }] },
       contentScripts: { register: async () => ({ unregister: async () => {} }) },
-      webRequest: { onBeforeRequest: event, onCompleted: event, onErrorOccurred: event, ...webRequest },
+      webRequest: { onBeforeRequest: event, onCompleted: event, onErrorOccurred: event, onSendHeaders: event, ...webRequest },
       windows: { getLastFocused: async () => ({ id: 1 }) },
       tabs: { onRemoved: event, onCreated: event, onActivated: event, executeScript, sendMessage, get: async (id) => { if (!sendMessage) throw new Error(); return { id }; }, ...tabs },
     },

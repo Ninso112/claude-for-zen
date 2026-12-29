@@ -790,6 +790,23 @@
     unmask = () => { unmask = null; clearTimeout(timer); for (const fn of undo) fn(); };
   }
 
+  // ---------- full-page screenshots ----------
+
+  let scroller = null, putBack = null;
+
+  // If the page itself doesn't scroll, the area inside it that takes up much of the window
+  // and does. Null if there is none.
+  function innerScroller() {
+    if (document.scrollingElement.scrollHeight > innerHeight * 1.1) return null;
+    let best = null;
+    for (const el of elementsIn(document.documentElement)) {
+      if (el.scrollHeight < el.clientHeight + 50 || el.clientWidth * el.clientHeight < innerWidth * innerHeight * 0.3) continue;
+      if (el === document.body || el === document.documentElement || !/(auto|scroll)/.test(getComputedStyle(el).overflowY) || !visible(el)) continue;
+      if (!best || el.scrollHeight > best.scrollHeight) best = el;
+    }
+    return best;
+  }
+
   // ---------- message handling ----------
 
   const handlers = {
@@ -803,6 +820,29 @@
       return typeof res === "string" ? { text: res } : res;
     },
     frames: ({ ref_id }) => ({ frames: childFrames(ref_id ? elFor(ref_id) : document.documentElement) }),
+    frame_of: ({ ref }) => { const el = elFor(ref); return { id: isFrame(el) ? browser.runtime.getFrameId(el) : FRAME }; },
+    page_start: () => {
+      // Images that wait until they're scrolled to wouldn't load in a background tab at all.
+      for (const img of elementsIn(document.documentElement)) if (img.tagName === "IMG" && img.loading === "lazy") img.loading = "eager";
+      scroller = innerScroller();
+      const el = scroller ?? document.scrollingElement;
+      const was = { top: el.scrollTop, left: el.scrollLeft };
+      putBack = () => el.scrollTo({ ...was, behavior: "instant" });
+      if (!scroller) return {};
+      const r = el.getBoundingClientRect();
+      return { inner: { x: r.left + el.clientLeft + scrollX, y: r.top + el.clientTop + scrollY, w: el.clientWidth, h: el.clientHeight,
+        window: { x: scrollX, y: scrollY, width: innerWidth, height: innerHeight } } };
+    },
+    page_scroll: ({ to }) => {
+      const el = scroller ?? document.scrollingElement;
+      if (to != null) el.scrollTo({ top: to, behavior: "instant" });
+      const loading = [...document.images].some((img) => {
+        const r = img.getBoundingClientRect();
+        return !img.complete && r.bottom > 0 && r.top < innerHeight;
+      });
+      return { top: el.scrollTop, total: el.scrollHeight, step: Math.max(200, el.clientHeight), loading };
+    },
+    page_end: () => { putBack?.(); putBack = scroller = null; return {}; },
     page_size: () => {
       const root = document.documentElement;
       return { w: Math.max(root.scrollWidth, root.clientWidth), h: Math.max(root.scrollHeight, document.body?.scrollHeight ?? 0, innerHeight) };
@@ -824,11 +864,11 @@
     page_text: ({ max_chars }) => { pulse(); return { text: pageText(max_chars), empty: !document.body?.innerText?.trim() }; },
     console: ({ onlyErrors, pattern, limit = 100, clear }) => {
       const consoleBuf = window.__zenConsole?.buf;
-      if (!consoleBuf) return { notHooked: true };
+      if (!consoleBuf) return FRAME ? { empty: true, text: "" } : { notHooked: true };
       let list = consoleBuf.filter((m) => (!onlyErrors || m.level === "error") && (!pattern || m.text.includes(pattern)));
       list = list.slice(-limit);
       if (clear) consoleBuf.length = 0;
-      if (!list.length) return { text: "No console messages captured." };
+      if (!list.length) return { empty: true, text: "No console messages captured." };
       return { text: list.map((m) => `[${m.level}] ${new Date(m.t).toLocaleTimeString()} ${m.text}`).join("\n") };
     },
   };

@@ -7,6 +7,7 @@ const MAX_SHOT_EDGE = 1456;
 const MAX_SHOT_PIXELS = 1_150_000;
 const MAX_PAGE_SHOTS = 8;
 const MAX_FRAMES = 30;
+const SCROLL_THROUGH_MS = 20_000; // for loading a page, or an area that scrolls inside it
 const LOG_LIMIT = 60;
 const RESTRICTIONS = ["paused", "ownSpace", "readOnly"];
 
@@ -38,6 +39,7 @@ const settingsLoaded = browser.storage.local.get([...RESTRICTIONS, "blocked"]).t
 const connecting = new Set();
 const shotScale = new Map(); // tabId -> CSS px per screenshot px
 const network = new Map(); // tabId -> requests[]
+let withHeaders = false; // see syncHeaderCapture
 
 // ---------- blocked sites ----------
 
@@ -262,13 +264,15 @@ function snapshot() {
   };
 }
 
-// Console capture runs only while at least one Claude Code session is connected.
+// Console capture and the hook for dialogs run only while a Claude Code session is connected.
+const PAGE_HOOKS = ["console-hook.js", "dialogs.js"];
+const EVERY_FRAME = { allFrames: true, matchAboutBlank: true, runAt: "document_start" };
 let consoleReg = null, consoleSync = Promise.resolve();
 function syncConsoleCapture() {
   consoleSync = consoleSync.then(async () => {
     const want = state.conns.size > 0;
     if (want && !consoleReg) {
-      consoleReg = await browser.contentScripts.register({ matches: ["<all_urls>"], js: [{ file: "console-hook.js" }], runAt: "document_start" });
+      consoleReg = await browser.contentScripts.register({ matches: ["<all_urls>"], js: PAGE_HOOKS.map((file) => ({ file })), ...EVERY_FRAME });
     } else if (!want && consoleReg) {
       await consoleReg.unregister();
       consoleReg = null;
@@ -278,6 +282,7 @@ function syncConsoleCapture() {
 
 function broadcast() {
   syncConsoleCapture();
+  syncHeaderCapture();
   const n = state.conns.size;
   browser.browserAction.setBadgeText({ text: state.paused ? "II" : n ? String(n) : "" });
   browser.browserAction.setBadgeBackgroundColor({ color: state.paused ? "#8a8580" : "#D97757" });
@@ -300,6 +305,7 @@ browser.runtime.onMessage.addListener((msg, sender) => {
     setPaused(true);
     return Promise.resolve(snapshot());
   }
+  if (msg?.type === "dialog" && sender.tab) return void onDialog(msg, sender);
   if (!fromPopup) return;
   if (msg?.type === "setPairingKey") return setPairingKey(msg.key).then(snapshot);
   if (msg?.type === "getState") return Promise.resolve(snapshot());
@@ -446,22 +452,83 @@ browser.tabs.onActivated.addListener(async ({ tabId, previousTabId }) => {
   }
 });
 
+// ---------- page dialogs ----------
+// See dialogs.js, which answers and reports them.
+
+const dialogs = new Map(); // tabId -> what Claude hasn't been told yet
+const openDialogWaiters = new Set(); // called with the tab id when a dialog opens that only the user can answer
+
+function onDialog({ kind, text, accepted, open, closed }, { tab, url, frameId }) {
+  // Only for tabs Claude works in; what the user does elsewhere is none of its business.
+  if (isBlocked(url) || isBlocked(tab.url)) return;
+  if (!running.has(tab.id) && ![...state.conns.values()].some((c) => c.tabId === tab.id)) return;
+  const list = (dialogs.get(tab.id) ?? []).filter((d) => !(closed && d.open && d.frameId === frameId));
+  if (!closed) list.push({ kind: String(kind), text: String(text), accepted, open, frameId });
+  dialogs.set(tab.id, list.slice(-20));
+  if (open) for (const fn of openDialogWaiters) fn(tab.id);
+}
+
+// Has every frame answer dialogs for as long as the action takes, and a little longer.
+async function answerDialogs(tabId, { accept_dialogs, prompt_text }) {
+  await browser.tabs.executeScript(tabId, { file: "/dialogs.js", ...EVERY_FRAME }).catch(() => {}); // the page may be older than the connection
+  await browser.tabs.sendMessage(tabId, { zen: true, cmd: "dialogs", ms: 4000, accept: accept_dialogs, text: prompt_text, blocked: blockedPattern() }).catch(() => {});
+}
+
+function dialogNotes(tabId) {
+  const list = dialogs.get(tabId) ?? [];
+  dialogs.set(tabId, list.filter((d) => d.open)); // still there, so tell Claude every time
+  return list.map((d) => `The page ${d.open ? "is showing" : "showed"} ${d.kind === "alert" ? "an alert" : `a ${d.kind}`}: ${JSON.stringify(d.text)}. ` + (
+    d.open ? "It opened outside of your own actions, so only the user can answer it. Ask them to."
+    : d.kind === "alert" ? "It was closed."
+    : d.accepted ? "It was answered with OK."
+    : `It was answered with Cancel. If the user wants OK, repeat the action with accept_dialogs${d.kind === "prompt" ? " and prompt_text" : ""}.`));
+}
+
 // ---------- network capture ----------
 
+const requests = new Map(); // requestId -> { t, sent }, while it's running
+
+// Headers and addresses can hold logins, which are never kept.
+const SECRET = /auth|cookie|token|secret|passw|api-?_?key|session|csrf|xsrf|signature|credential/i;
+const hideSecrets = (s) => s
+  .replace(/([?&#;][^=&#;\s]*?)=([^&#;\s]+)/g, (all, name) => (SECRET.test(name) || /[?&#](code|key|sig|sid)$/i.test(name) ? `${name}=(hidden)` : all))
+  .replace(/\beyJ[\w-]+\.[\w-]+(\.[\w-]*)?/g, "(hidden)")
+  .replace(/\/\/[^/@\s]+@/g, "//(hidden)@");
+const cleanHeaders = (list) => list?.map(({ name, value }) => `${name}: ${SECRET.test(name) ? "(hidden)" : hideSecrets(value ?? "(binary)").slice(0, 1000)}`);
+
 const pushRequest = (d, extra) => {
+  const { t = d.timeStamp, sent } = requests.get(d.requestId) ?? {};
+  requests.delete(d.requestId);
   if (d.tabId < 0) return;
   const list = network.get(d.tabId) ?? [];
-  list.push({ method: d.method, url: d.url, from: d.documentUrl, type: d.type, t: d.timeStamp, ...extra });
+  list.push({ id: d.requestId, method: d.method, url: d.url, from: d.documentUrl, type: d.type, ms: Math.round(d.timeStamp - t),
+    size: d.responseSize, cached: d.fromCache, sent, received: cleanHeaders(d.responseHeaders), ...extra });
   if (list.length > 400) list.splice(0, list.length - 400);
+  const old = list[list.length - 101]; // headers take up room, so only the last 100 keep them
+  if (old) old.sent = old.received = undefined;
   network.set(d.tabId, list);
 };
-browser.webRequest.onBeforeRequest.addListener(
-  (d) => { if (d.type === "main_frame" && d.tabId >= 0) network.set(d.tabId, []); },
-  { urls: ["<all_urls>"] }
-);
-browser.webRequest.onCompleted.addListener((d) => pushRequest(d, { status: d.statusCode }), { urls: ["<all_urls>"] });
+browser.webRequest.onBeforeRequest.addListener((d) => {
+  if (d.tabId < 0) return;
+  if (!requests.has(d.requestId)) requests.set(d.requestId, { t: d.timeStamp }); // a redirect keeps its id
+  if (d.type === "main_frame") network.set(d.tabId, []);
+}, { urls: ["<all_urls>"] });
+const onSendHeaders = (d) => { const r = requests.get(d.requestId); if (r) r.sent = cleanHeaders(d.requestHeaders); };
+const onCompleted = (d) => pushRequest(d, { status: d.statusCode });
+browser.webRequest.onCompleted.addListener(onCompleted, { urls: ["<all_urls>"] });
+// Headers are only recorded while a session is connected.
+function syncHeaderCapture() {
+  const want = state.conns.size > 0;
+  if (want === withHeaders) return;
+  withHeaders = want;
+  const { onSendHeaders: sending, onCompleted: completed } = browser.webRequest;
+  completed.removeListener(onCompleted);
+  completed.addListener(onCompleted, { urls: ["<all_urls>"] }, want ? ["responseHeaders"] : []);
+  if (want) sending.addListener(onSendHeaders, { urls: ["<all_urls>"] }, ["requestHeaders"]);
+  else sending.removeListener(onSendHeaders);
+}
 browser.webRequest.onErrorOccurred.addListener((d) => pushRequest(d, { error: d.error }), { urls: ["<all_urls>"] });
-browser.tabs.onRemoved.addListener((id) => { network.delete(id); shotScale.delete(id); state.shared.delete(id); scripted.delete(id); guardRequests(); });
+browser.tabs.onRemoved.addListener((id) => { network.delete(id); dialogs.delete(id); shotScale.delete(id); state.shared.delete(id); scripted.delete(id); guardRequests(); });
 
 // ---------- helpers ----------
 
@@ -504,17 +571,19 @@ async function content(tab, msg, frameId = 0) {
   // The page itself checks whether it's blocked: it may have changed since resolveTab looked.
   const send = () => browser.tabs.sendMessage(tab.id, { zen: true, ...msg, blocked: blockedPattern() }, { frameId });
   try {
-    return await send();
+    // content.js always answers. If there's no answer, only dialogs.js is listening there.
+    const res = await send();
+    if (res !== undefined) return res;
   } catch (err) {
     if (!/Receiving end does not exist|Could not establish connection/i.test(String(err?.message ?? err))) throw err;
-    try {
-      await browser.tabs.executeScript(tab.id, { file: "/content.js", runAt: "document_start", frameId, matchAboutBlank: true });
-    } catch {
-      if (frameId) throw new Error("Can't access this iframe, or it's no longer on the page. Call read_page or find again for fresh refs.");
-      throw new Error(`Can't access this page (${tab.url}). Browser-internal pages like about: and the add-ons store are off-limits to extensions.`);
-    }
-    return await send();
   }
+  try {
+    await browser.tabs.executeScript(tab.id, { file: "/content.js", runAt: "document_start", frameId, matchAboutBlank: true });
+  } catch {
+    if (frameId) throw new Error("Can't access this iframe, or it's no longer on the page. Call read_page or find again for fresh refs.");
+    throw new Error(`Can't access this page (${tab.url}). Browser-internal pages like about: and the add-ons store are off-limits to extensions.`);
+  }
+  return await send();
 }
 
 async function contentOk(tab, msg, frameId) {
@@ -547,6 +616,7 @@ async function framesBelow(tab, frameId = 0, ref_id) {
 async function readFrames(tab, msg, maxChars = 50000) {
   const frameId = frameOf(msg.ref_id);
   const main = await contentOk(tab, { ...msg, max_chars: maxChars }, frameId);
+  if (main.notHooked) return main;
   let out = main.empty ? "" : main.text;
   for (const frame of await framesBelow(tab, frameId, msg.ref_id)) {
     const left = maxChars - out.length;
@@ -558,6 +628,11 @@ async function readFrames(tab, msg, maxChars = 50000) {
     if (res && !res.empty) out += `${out && "\n\n"}Inside ${frame.line.replace(/^- /, "")}:\n${res.text}`;
   }
   return out || main.text;
+}
+
+// The frame to run code in, given the ref of an iframe or of anything inside it.
+async function frameFor(tab, ref) {
+  return ref ? (await contentOk(tab, { cmd: "frame_of", ref }, frameOf(ref))).id : 0;
 }
 
 // What `present` in content.js says, for the page and its iframes together.
@@ -583,7 +658,9 @@ async function navigateAndWait(start, timeout = 20000) {
     else if (info.status === "complete" && progress.get(id) === "loading") progress.set(id, "complete");
     if (id === tabId && progress.get(id) === "complete") finish(true);
   };
+  const onOpenDialog = (id) => { if (tabId == null || id === tabId) finish(false); }; // it won't load any further
   browser.tabs.onUpdated.addListener(onUpd);
+  openDialogWaiters.add(onOpenDialog);
   const timer = setTimeout(() => finish(false), timeout);
   try {
     tabId = await start();
@@ -597,6 +674,7 @@ async function navigateAndWait(start, timeout = 20000) {
     return { tabId, loaded: await finished };
   } finally {
     clearTimeout(timer);
+    openDialogWaiters.delete(onOpenDialog);
     browser.tabs.onUpdated.removeListener(onUpd);
   }
 }
@@ -642,10 +720,12 @@ function loadImage(dataUrl) {
 async function withoutOverlay(tab, fn) {
   let vp = null;
   try { vp = await withTimeout(content(tab, { cmd: "overlay", mode: "hide" }), 3000, "overlay"); } catch {}
-  const masked = await maskFrames(tab);
+  const masked = new Set();
+  const mask = async () => { for (const id of await maskFrames(tab)) masked.add(id); };
+  await mask();
   await sleep(60);
   try {
-    const res = await fn(vp);
+    const res = await fn(vp, mask);
     await resolveTab(tab.id); // not on a blocked site by now?
     return res;
   } finally {
@@ -691,8 +771,75 @@ async function capture(tab) {
   });
 }
 
-// The whole page in slices, because a single image would be scaled down until it's unreadable.
+// Scrolls the page, or the area inside it that scrolls, and waits for images to load there.
+async function scrollPage(tab, to) {
+  let res = await contentOk(tab, { cmd: "page_scroll", to });
+  for (let i = 0; i < 8 && (i === 0 || res.loading); i++) {
+    await sleep(120);
+    res = await contentOk(tab, { cmd: "page_scroll" });
+  }
+  return res;
+}
+
 async function fullPage(tab) {
+  const { inner } = await contentOk(tab, { cmd: "page_start" });
+  try {
+    if (inner) return await fullArea(tab, inner);
+    // Go through it once, so that what only loads when scrolled to is there.
+    const end = Date.now() + SCROLL_THROUGH_MS;
+    for (let y = 0, more = true; more && Date.now() < end;) {
+      const { total, step } = await scrollPage(tab, y);
+      y += step;
+      more = y < Math.min(total, MAX_PAGE_SHOTS * MAX_SHOT_EDGE);
+    }
+  } finally {
+    await content(tab, { cmd: "page_end" }).catch(() => {}); // back to where the user was
+  }
+  return fullDocument(tab);
+}
+
+// Many apps don't scroll as a page, only an area inside them does. One image shows the
+// whole window, the others what's in that area, put together from one shot per scroll step.
+async function fullArea(tab, area) {
+  const zoomed = await browser.tabs.getZoom(tab.id);
+  const scale = fit(area.w, MAX_SHOT_EDGE)[0] / area.w;
+  const limit = (MAX_PAGE_SHOTS - 1) * MAX_SHOT_EDGE;
+  const end = Date.now() + SCROLL_THROUGH_MS;
+  const shots = [];
+  let total = 0, bottom = 0;
+  const overview = await withoutOverlay(tab, async (vp, mask) => {
+    const shoot = (rect) => withTimeout(browser.tabs.captureTab(tab.id, { format: "png", rect, scale: scale / zoomed }), 6000,
+      "Zen didn't paint the page in time — is the window minimized?").then(loadImage);
+    await scrollPage(tab, 0);
+    const window = await shoot(area.window);
+    while (bottom < limit && Date.now() < end) {
+      const res = await scrollPage(tab, Math.max(0, bottom - 4)); // overlapping, as a shot's last line of pixels can be empty
+      total = res.total;
+      await mask(); // scrolling may have brought in new iframes
+      shots.push({ img: await shoot({ x: area.x, y: area.y, width: area.w, height: area.h }), top: res.top });
+      if (res.top + area.h <= bottom) break; // can't scroll any further
+      bottom = res.top + area.h;
+      if (bottom >= total - 1) break;
+    }
+    return window;
+  });
+  const covered = Math.min(bottom, limit);
+  const image = (data) => ({ type: "image", data, mimeType: "image/jpeg" });
+  const images = [image(toJpeg(overview, 0, 0, overview.naturalWidth, overview.naturalHeight, ...fit(overview.naturalWidth, overview.naturalHeight)))];
+  for (let y = 0; y < covered; y += MAX_SHOT_EDGE) {
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.round(area.w * scale);
+    canvas.height = Math.round(Math.min(MAX_SHOT_EDGE, covered - y) * scale);
+    const ctx = canvas.getContext("2d");
+    for (const { img, top } of shots) ctx.drawImage(img, 0, Math.round((top - y) * scale));
+    images.push(image(canvas.toDataURL("image/jpeg", 0.85).split(",")[1]));
+  }
+  const cut = covered < total - 1 ? ` Only the first ${Math.round(covered)} of ${total}px of it are shown; scroll for the rest.` : "";
+  return { content: [...images, { type: "text", text: `Tab ${tab.id} in ${images.length} images, for reading only: their coordinates can't be clicked. The first shows the window, the others the whole content of the area that scrolls inside the page, from top to bottom.${cut} "${tab.title}" — ${tab.url}` }] };
+}
+
+// The whole page in slices, because a single image would be scaled down until it's unreadable.
+async function fullDocument(tab) {
   const { w, h } = await contentOk(tab, { cmd: "page_size" });
   const zoomed = await browser.tabs.getZoom(tab.id); // captureTab multiplies its scale by this
   const covered = Math.min(h, MAX_PAGE_SHOTS * MAX_SHOT_EDGE);
@@ -776,7 +923,7 @@ function codeVariants(code) {
   return [...variants, wrap(code)];
 }
 
-async function runUserCode(tabId, code) {
+async function runUserCode(tabId, code, frameId = 0) {
   // Checked by the code itself, since the tab may have moved on to a blocked site by now.
   const pattern = blockedPattern();
   const guard = pattern && `if ([location.hostname, self.origin].some((h) => new RegExp(${JSON.stringify(pattern)}, "i").test(h))) throw new Error(${JSON.stringify(BLOCKED)}); `;
@@ -785,7 +932,7 @@ async function runUserCode(tabId, code) {
   for (const variant of variants) {
     let result;
     try {
-      [result] = await browser.tabs.executeScript(tabId, { code: variant });
+      [result] = await browser.tabs.executeScript(tabId, { code: variant, frameId, matchAboutBlank: true });
     } catch (err) {
       lastErr = err;
       if (/non-structured-clonable/.test(err?.message)) throw err;
@@ -801,6 +948,11 @@ function formatValue(v) {
   if (v === undefined) return "undefined";
   if (typeof v === "string") return v;
   try { return JSON.stringify(v, null, 2); } catch { return String(v); }
+}
+
+function describeRequest(r) {
+  const size = r.size > 0 ? ` ${r.size < 1024 ? `${r.size} B` : `${(r.size / 1024).toFixed(1)} KB`}` : "";
+  return `[${r.id}] ${r.method} ${r.status ?? r.error} ${r.type} ${r.ms}ms${size}${r.cached ? " (cached)" : ""} ${hideSecrets(r.url)}`;
 }
 
 // ---------- tools ----------
@@ -858,18 +1010,41 @@ async function runTool(name, args, session, conn = {}) {
       args = { ...args, tabId: id };
       if (discarded && name !== "tabs_close" && name !== "navigate") await wakeTab(id);
     }
-    const res = await TOOLS[name](args, conn);
+    const acts = !readsOnly(name, args) && args.tabId != null;
+    if (acts) await answerDialogs(args.tabId, args);
+    const res = await orOpenDialog(args.tabId, TOOLS[name](args, conn));
     if (name === "tabs_close") { if (conn.tabId === args.tabId) conn.tabId = undefined; }
     else if (args.tabId != null) conn.tabId = args.tabId;
+    const notes = dialogNotes(args.tabId ?? conn.tabId);
     record({ ...entry, ok: true });
-    return res;
+    return notes.length ? { ...res, content: [...(res.content ?? []), { type: "text", text: notes.join("\n") }] } : res;
   } catch (err) {
-    const message = String(err?.message ?? err);
+    const message = [String(err?.message ?? err), ...dialogNotes(args.tabId)].join("\n");
     record({ ...entry, ok: false, error: message });
     return { error: message };
   } finally {
     callsRunning--;
     lastCallEnd = Date.now();
+  }
+}
+
+// An action that opens a dialog doesn't end before the user has answered it. Don't wait for that.
+const running = new Map(); // tabId -> number of calls
+async function orOpenDialog(tabId, result) {
+  if (tabId == null) return result;
+  running.set(tabId, (running.get(tabId) ?? 0) + 1);
+  let onOpen;
+  const opened = new Promise((resolve) => {
+    onOpen = (id) => { if (id === tabId) resolve(text("Done, but the page is stopped by a dialog.")); };
+    openDialogWaiters.add(onOpen);
+  });
+  result.catch(() => {}); // it may still fail after the dialog won
+  try {
+    return await Promise.race([result, opened]);
+  } finally {
+    openDialogWaiters.delete(onOpen);
+    if (running.get(tabId) > 1) running.set(tabId, running.get(tabId) - 1);
+    else running.delete(tabId);
   }
 }
 
@@ -917,7 +1092,7 @@ const TOOLS = {
     });
     const t = await resolveTab(tab.id); // a redirect may have led to a blocked site
     content(t, { cmd: "overlay", mode: "pulse" }).catch(() => {});
-    return text(`${loaded ? "Loaded" : "Still loading (timed out waiting)"}: "${t.title}" — ${t.url}`);
+    return text(`${loaded ? "Loaded" : "Still loading (stopped waiting)"}: "${t.title}" — ${t.url}`);
   },
 
   async screenshot({ tabId, full_page }) {
@@ -1004,14 +1179,15 @@ const TOOLS = {
     }
   },
 
-  async javascript({ code, tabId }) {
+  async javascript({ code, ref, tabId }) {
     const tab = await resolveTab(tabId);
+    const frameId = await frameFor(tab, ref);
     scripted.add(tab.id);
     guardRequests();
     content(tab, { cmd: "overlay", mode: "pulse" }).catch(() => {});
     let result;
     try {
-      result = await runUserCode(tab.id, code);
+      result = await runUserCode(tab.id, code, frameId);
     } catch (err) {
       throw new Error(`JavaScript error: ${err?.message ?? err}`);
     }
@@ -1021,22 +1197,28 @@ const TOOLS = {
 
   async read_console_messages({ tabId, onlyErrors, pattern, limit, clear }) {
     const tab = await resolveTab(tabId);
-    const res = await contentOk(tab, { cmd: "console", onlyErrors, pattern, limit, clear });
+    const res = await readFrames(tab, { cmd: "console", onlyErrors, pattern, limit, clear });
     if (res.notHooked) {
       // The page loaded before any session connected; start capturing now.
-      await browser.tabs.executeScript(tab.id, { file: "/console-hook.js" });
+      await browser.tabs.executeScript(tab.id, { file: "/console-hook.js", ...EVERY_FRAME });
       return text("Console capture just started for this tab (it loaded before Claude connected). Reload the page or repeat the action, then read again.");
     }
-    return text(res.text);
+    return text(res);
   },
 
-  async read_network_requests({ tabId, urlPattern, limit = 50 }) {
+  async read_network_requests({ tabId, urlPattern, limit = 50, id }) {
     const tab = await resolveTab(tabId);
     let list = (network.get(tab.id) ?? []).filter((r) => !isBlocked(r.url) && !isBlocked(r.from));
+    if (id != null) {
+      const r = list.findLast((r) => r.id === String(id));
+      if (!r) throw new Error(`No request ${id} in this tab since it loaded. Call read_network_requests without id for the current ones.`);
+      const headers = (title, lines) => `${title}:\n${lines?.map((l) => `  ${l}`).join("\n") || "  (not recorded: only kept for the last 100 requests, while Claude is connected)"}`;
+      return text([describeRequest(r), headers("Request headers", r.sent), headers("Response headers", r.received)].join("\n\n"));
+    }
     if (urlPattern) list = list.filter((r) => r.url.includes(urlPattern));
     list = list.slice(-limit);
     if (!list.length) return text("No requests recorded for this tab (requests are captured from page load once the extension is running).");
-    return text(list.map((r) => `${r.method} ${r.status ?? r.error} ${r.type} ${r.url}`).join("\n"));
+    return text(list.map(describeRequest).join("\n"));
   },
 
   async resize_window({ width, height, tabId }) {

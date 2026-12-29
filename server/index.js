@@ -275,6 +275,9 @@ const server = new McpServer(
 const tabId = z.number().int().optional().describe("Tab to act on. Defaults to the tab you used last, or at first to the active tab of the focused Zen window. If the user means the tab they are looking at, get its id from tabs_context.");
 const ref = z.string().describe('Element reference from read_page/find, e.g. "ref_12".');
 
+const accept_dialogs = z.boolean().optional().describe("Answer OK if this makes the page ask something with confirm or prompt. By default it's Cancel, and you're told the question. Only use this if the user wants what the page asks about.");
+const prompt_text = z.string().optional().describe("What to enter if the page asks with prompt; needs accept_dialogs.");
+
 const tool = (name, description, schema, prepare = (args) => args) =>
   server.registerTool(name, { description, inputSchema: schema }, (args) => {
     let prepared;
@@ -298,8 +301,8 @@ tool("navigate",
   { url: z.string(), tabId });
 
 tool("screenshot",
-  "Capture the visible part of a tab as an image. The tab is brought to the front first. With full_page, capture the whole page " +
-  "as one or more images from top to bottom; these are for reading only, so take a normal screenshot before clicking by coordinate.",
+  "Capture the visible part of a tab as an image. The tab is brought to the front first. With full_page, capture the whole page, " +
+  "or everything in the area that scrolls inside it, as one or more images from top to bottom; these are for reading only, so take a normal screenshot before clicking by coordinate.",
   { full_page: z.boolean().optional(), tabId });
 
 tool("computer",
@@ -307,7 +310,8 @@ tool("computer",
   "Actions: left_click, right_click, double_click, triple_click, left_click_drag (from coordinate or ref to to_coordinate or " +
   "to_ref; also moves sliders), hover, type (text into the focused element), " +
   'key (space-separated keys like "Enter", "ctrl+a", "Backspace Backspace"), scroll, scroll_to (ref), wait, ' +
-  "screenshot, zoom (region of the screenshot at higher detail).",
+  "screenshot, zoom (region of the screenshot at higher detail). " +
+  "If the page shows an alert, confirm or prompt, it's answered right away and you're told.",
   {
     action: z.enum(["left_click", "right_click", "double_click", "triple_click", "left_click_drag", "hover", "type", "key",
       "scroll", "scroll_to", "wait", "screenshot", "zoom"]),
@@ -320,6 +324,7 @@ tool("computer",
     scroll_amount: z.number().int().min(1).max(20).optional().describe("Scroll ticks (default 3)."),
     duration: z.number().min(0).max(10).optional().describe("Seconds to wait (wait action)."),
     region: z.array(z.number()).length(4).optional().describe("[x0, y0, x1, y1] for zoom, in screenshot pixels."),
+    accept_dialogs, prompt_text,
     tabId,
   });
 
@@ -340,7 +345,7 @@ tool("find",
 
 tool("form_input",
   "Set the value of an input, textarea, select, checkbox/radio or contenteditable element by ref.",
-  { ref, value: z.union([z.string(), z.number(), z.boolean()]), tabId });
+  { ref, value: z.union([z.string(), z.number(), z.boolean()]), accept_dialogs, prompt_text, tabId });
 
 tool("file_upload",
   "Attach files from disk to a file input by ref. Use this instead of clicking the input, which can't open a file picker. " +
@@ -366,11 +371,11 @@ tool("wait_for",
 
 tool("javascript",
   "Run JavaScript in the tab and return the value of the last expression (top-level await works). Runs in the " +
-  "extension's isolated world of the top frame with full DOM access; reach page globals via window.wrappedJSObject. Return JSON-able values. " +
+  "extension's isolated world with full DOM access, in the top frame unless you pass ref; reach page globals via window.wrappedJSObject. Return JSON-able values. " +
   "For debugging and inspection, not for faking user input.",
-  { code: z.string(), tabId });
+  { code: z.string(), ref: ref.optional().describe("Run it inside an iframe instead: the ref of the iframe, or of anything in it."), accept_dialogs, prompt_text, tabId });
 
-tool("read_console_messages", "Read console output (log/info/warn/error/debug and uncaught errors) captured from the tab.",
+tool("read_console_messages", "Read console output (log/info/warn/error/debug and uncaught errors) captured from the tab, including its iframes.",
   {
     onlyErrors: z.boolean().optional(),
     pattern: z.string().optional().describe("Substring filter."),
@@ -379,8 +384,9 @@ tool("read_console_messages", "Read console output (log/info/warn/error/debug an
     tabId,
   });
 
-tool("read_network_requests", "List network requests made by the tab since the extension started watching it.",
-  { urlPattern: z.string().optional(), limit: z.number().int().optional(), tabId });
+tool("read_network_requests", "List network requests made by the tab since it loaded, with status, duration and size. Pass the id in front of one to get its headers. " +
+  "Cookies, tokens and other logins are hidden.",
+  { id: z.number().int().optional().describe("Show this request with its headers."), urlPattern: z.string().optional(), limit: z.number().int().optional(), tabId });
 
 tool("resize_window", "Resize the Zen window containing the tab.",
   { width: z.number().int(), height: z.number().int(), tabId });

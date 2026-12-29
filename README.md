@@ -81,7 +81,8 @@ Anthropic's Claude in Chrome extension only works in Chromium browsers. Zen is b
 - **Blocked sites.** List sites such as your bank or mail, and Claude can't read them or do anything on them.
 - **File uploads.** Claude can attach files from your project folder to upload fields.
 - **Sees the page the way Claude needs it.** It gives Claude an accessibility-style page tree with element references, a text search, readable page text, screenshots that are scaled so the click coordinates line up, and captures of whole pages.
-- **Developer tools.** It can run JavaScript in the page and read console output and network requests.
+- **Developer tools.** It can run JavaScript in the page and its iframes, and read console output and network requests with their headers. Logins in them are hidden.
+- **Handles page dialogs.** If a page asks something while Claude acts, the answer is Cancel until you want otherwise, and Claude is told the question.
 - **You can see what it's doing.** While Claude works in a tab, the tab glows, a cursor dot shows each action, and a **Stop** button pauses Claude right away.
 - **Live activity popup.** The popup shows your connected Claude Code sessions and every action as it happens, and has a switch that pauses everything.
 - **Several sessions at once.** Each Claude Code session gets its own connection and works in its own tab, and all of them share the same browser.
@@ -220,17 +221,17 @@ Running `npm run setup` again removes this setting.
 | `tabs_context` | List tabs (id, title, URL, active). Zen only reports tabs in the space that is open; in [its own space](#claudes-own-space) Claude always sees its tabs. |
 | `tabs_create` · `tabs_select` · `tabs_close` | Open, focus, and close tabs. |
 | `navigate` | Go to a URL, or `back` / `forward`, and wait for the page to load. |
-| `screenshot` | Capture the visible tab as an image, or with `full_page` the whole page as up to 8 images. |
-| `computer` | `left_click`, `right_click`, `double_click`, `triple_click`, `left_click_drag`, `hover`, `type`, `key`, `scroll`, `scroll_to`, `wait`, `screenshot`, `zoom`. Targets elements by `ref` or by coordinate. |
+| `screenshot` | Capture the visible tab as an image, or with `full_page` the whole page, or everything in the area that scrolls inside it, as up to 8 images. |
+| `computer` | `left_click`, `right_click`, `double_click`, `triple_click`, `left_click_drag`, `hover`, `type`, `key`, `scroll`, `scroll_to`, `wait`, `screenshot`, `zoom`. Targets elements by `ref` or by coordinate. With `accept_dialogs`, answers OK if the page asks something; `form_input` and `javascript` can do that, too. |
 | `read_page` | Accessibility-style tree. Interactive elements are tagged `[ref_N]`. Includes iframes, as do `find`, `get_page_text` and `wait_for`. |
 | `find` | Find elements by role, name, or text. |
 | `form_input` | Set text fields, selects, checkboxes, radios, and contenteditables by `ref`. |
 | `file_upload` | Attach files from disk to a file input by `ref`, including inputs hidden behind an upload button. |
 | `get_page_text` | Readable text of the page. |
 | `wait_for` | Wait until text or an element (CSS selector) appears or disappears, up to 30 seconds. |
-| `javascript` | Run JavaScript and return the last expression. Top-level `await` works. |
-| `read_console_messages` | Console output and uncaught errors for a tab. |
-| `read_network_requests` | Requests the tab made since it loaded. |
+| `javascript` | Run JavaScript and return the last expression. Top-level `await` works. With a `ref`, runs inside that iframe. |
+| `read_console_messages` | Console output and uncaught errors for a tab, including its iframes. |
+| `read_network_requests` | Requests the tab made since it loaded, with status, duration and size. With an `id`, the headers of one request. |
 | `resize_window` | Resize the browser window. |
 
 <p align="right">(<a href="#readme-top">back to top</a>)</p>
@@ -257,6 +258,7 @@ Claude Code ──MCP over stdio──▶ bridge (server/index.js) ◀──WebS
 - **Claude can be limited to reading.** In read-only mode, the extension refuses every tool that acts on a page. Claude can still open links, and on a badly built site even that can change something.
 - **Blocked sites stay closed.** The extension refuses every tool call for a tab on a blocked site, however it got there, and hides the site's title and address in the tab list. Inside other pages, its iframes can't be read or clicked and are left out of screenshots. Code from the `javascript` tool can't load anything from it either. What another site shows about it, such as a search result, isn't covered.
 - **Passwords are masked.** `read_page` shows password fields as `••••`.
+- **Logins in requests are hidden.** Cookies, authorization headers and tokens in addresses show up as `(hidden)` in the request list. This goes by name and format, so a site that puts a secret somewhere unusual can still reveal it. Headers are only recorded while a session is connected.
 - **Uploads are limited to folders you choose.** `file_upload` can only read non-hidden files in the folder Claude Code was started in (unless that is your home folder, a folder above it, or a drive root), plus any [folders you add](#uploading-files). Symlinks that lead elsewhere are refused. Files whose names suggest keys or passwords, such as `credentials.json` or `*.pem`, are refused too. That goes by name only, so check the file names when Claude Code asks for permission.
 - **Nothing leaves your machine except through Claude Code.** The extension only talks to localhost. What Claude reads is sent to Anthropic through Claude Code, as with any other tool output.
 - **Updates come from GitHub.** The extension is unsigned, so automatic updates are only as trustworthy as this repository: whoever can publish a release here can change the code running in your browser. Turn them off (see [Updating](#updating)) if you want to review each version yourself.
@@ -268,9 +270,10 @@ Claude Code ──MCP over stdio──▶ bridge (server/index.js) ◀──WebS
 
 - **Synthesized input.** Firefox has no `chrome.debugger` API, so clicks and keys are generated inside the page and have `event.isTrusted = false`. Most sites don't care, but some captchas and anti-bot checks ignore this kind of input.
 - **Native dropdowns.** `<select>` dropdowns can't be opened by clicking. Claude uses `form_input` for them instead.
-- **Iframes.** `javascript` and `read_console_messages` only work in a page's top-level frame. Dragging works inside an iframe, but not into or out of it.
+- **Iframes.** Dragging works inside an iframe, but not into or out of it.
 - **Drag and drop.** Some boards and sliders only follow a real mouse, because Firefox doesn't let simulated ones capture the pointer. Sliders can often be moved with the arrow keys instead.
-- **Full-page screenshots.** They end after about 11,600 pixels. Content that loads while scrolling, or that scrolls inside the page, is missing.
+- **Full-page screenshots.** They end after about 11,600 pixels, or 10,200 for an area that scrolls inside the page. In a background tab, content that only loads while scrolling can be missing.
+- **Page dialogs.** Claude can only answer dialogs that its own actions open, within a few seconds. Others, like one that opens while a page loads, are left to you.
 - **Browser pages.** `about:` pages and addons.mozilla.org are off-limits to all extensions.
 - **Background tabs.** In its own space Claude works on tabs that aren't visible. Pages that only load or animate while visible may need `tabs_select`, which brings the tab to the front.
 - **Console capture.** Capture starts while a Claude Code session is connected. For tabs that were opened before that, reload the tab to capture its logs.
@@ -339,6 +342,7 @@ extension/        Firefox WebExtension (Manifest V2)
   background.js   connections, pairing, tool dispatch, screenshots, network log
   content.js      page reading, synthetic input, in-page overlay
   console-hook.js console capture, registered only while a session is connected
+  dialogs.js      answers alert, confirm and prompt while Claude acts, registered likewise
   popup/          toolbar popup
   _locales/       texts of the popup and the in-page bar, English and German
 server/index.js   MCP server + localhost WebSocket bridge

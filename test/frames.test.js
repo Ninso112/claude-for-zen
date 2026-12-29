@@ -73,3 +73,28 @@ test("wait_for looks into iframes, too", async () => {
   assert.match(await call("wait_for", { text: "x" }), /is there/);
   assert.match(await call("wait_for", { text: "x", gone: true, timeout: 0 }), /still there/);
 });
+
+test("javascript runs in the iframe of a ref", async () => {
+  const ran = [];
+  const bg = loadBackground({
+    executeScript: async (_tab, o) => { if (o.code) ran.push(o.frameId); return [o.frameId]; },
+    sendMessage: async (_tab, msg, opts) => (msg.cmd === "frame_of" ? { id: { ref_3: 7, ref_7_2: 7, ref_7_9: 8, ref_1: 0 }[msg.ref] } : { asked: opts?.frameId }),
+  });
+  for (const ref of ["ref_3", "ref_7_2", "ref_7_9", "ref_1", undefined]) await bg.run("runTool")("javascript", { tabId: 1, code: "1", ref }, "test");
+  assert.deepEqual(ran, [7, 7, 8, 0, 0]);
+});
+
+test("console output of iframes comes after the page's", async () => {
+  const { call } = setup((id) => (id === 7 ? { empty: true, text: "No console messages captured." } : { text: `log ${id}` }));
+  assert.equal(await call("read_console_messages", {}), 'log 0\n\nInside iframe "f8" [ref_8]:\nlog 8');
+});
+
+test("content.js is added to a frame where only dialogs.js is listening", async () => {
+  let added = false;
+  const bg = loadBackground({
+    executeScript: async (_tab, o) => { if (o.file === "/content.js") added = true; return []; },
+    sendMessage: async () => (added ? { text: "read" } : undefined),
+  });
+  const res = await bg.run("runTool")("get_page_text", { tabId: 1 }, "test");
+  assert.equal(res.content[0].text, "read");
+});
