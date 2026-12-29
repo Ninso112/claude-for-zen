@@ -31,7 +31,8 @@
     "pair": "node server/index.js --pair",
     "build": "web-ext build --source-dir extension --artifacts-dir dist --filename claude-for-zen.xpi --overwrite-dest",
     "lint": "web-ext lint --source-dir extension --self-hosted",
-    "test": "node --test test/*.test.js"
+    "test": "node --test test/*.test.js",
+    "test:zen": "node test/zen/run.js"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.32.2",

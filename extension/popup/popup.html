@@ -36,7 +36,7 @@
     <h3 data-i18n="pairTitle"></h3>
     <p class="muted" data-i18n="pairInfo"><code>claude-for-zen</code></p>
     <pre>npm run pair</pre>
-    <form id="pair-form">
+    <form id="pair-form" class="inline-form">
       <input id="pair-key" type="password" autocomplete="off" spellcheck="false" data-i18n-placeholder="pairKey" data-i18n-aria-label="pairKey">
       <button type="submit" data-i18n="pairButton"></button>
     </form>
@@ -57,7 +57,9 @@
     </label>
     <div id="space-info" hidden>
       <p class="muted" data-i18n="ownSpaceInfo"><a href="https://github.com/Ninso112/claude-for-zen#claudes-own-space" target="_blank" rel="noopener" data-i18n="ownSpaceSetup"></a></p>
-      <button id="share" class="link" type="button" hidden></button>
+      <button id="share-read" class="link" type="button" data-i18n="shareRead" hidden></button>
+      <button id="share-full" class="link" type="button" data-i18n="shareFull" hidden></button>
+      <button id="unshare" class="link" type="button" hidden></button>
       <button id="close-tabs" class="link" type="button" data-i18n="closeTabs"></button>
       <p id="closed" class="muted" role="status"></p>
     </div>
@@ -70,6 +72,16 @@
       </span>
     </label>
     <p id="read-only-info" class="muted" data-i18n="readOnlyInfo" hidden></p>
+    <details id="blocked">
+      <summary id="blocked-title"></summary>
+      <p class="muted" data-i18n="blockedInfo"></p>
+      <ul id="blocked-list"></ul>
+      <form id="block-form" class="inline-form">
+        <input id="block-site" type="text" autocomplete="off" spellcheck="false" placeholder="bank.com" data-i18n-aria-label="blockSite">
+        <button type="submit" data-i18n="blockButton"></button>
+      </form>
+      <p id="block-error" class="error" role="alert"></p>
+    </details>
   </section>
 
   <section class="activity">

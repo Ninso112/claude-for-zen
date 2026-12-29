@@ -78,12 +78,13 @@ Anthropic's Claude in Chrome extension only works in Chromium browsers. Zen is b
 - **Full browser control.** Open and switch tabs, navigate, click, type, press keys, scroll, hover, drag and drop, and fill forms. It works with React and Vue apps, inside shadow DOM, and inside iframes.
 - **A space of its own.** One switch limits Claude to its own tabs with separate logins, while you keep browsing in yours. You can share single tabs with it.
 - **Read-only mode.** A second switch lets Claude open and read pages, but not act on them.
+- **Blocked sites.** List sites such as your bank or mail, and Claude can't read them or do anything on them.
 - **File uploads.** Claude can attach files from your project folder to upload fields.
 - **Sees the page the way Claude needs it.** It gives Claude an accessibility-style page tree with element references, a text search, readable page text, screenshots that are scaled so the click coordinates line up, and captures of whole pages.
 - **Developer tools.** It can run JavaScript in the page and read console output and network requests.
 - **You can see what it's doing.** While Claude works in a tab, the tab glows, a cursor dot shows each action, and a **Stop** button pauses Claude right away.
 - **Live activity popup.** The popup shows your connected Claude Code sessions and every action as it happens, and has a switch that pauses everything.
-- **Several sessions at once.** Each Claude Code session gets its own connection, and all of them share the same browser.
+- **Several sessions at once.** Each Claude Code session gets its own connection and works in its own tab, and all of them share the same browser.
 - **Keeps itself up to date.** Zen installs new versions of the extension from this repository on its own.
 - **Locked down.** Everything stays on your machine. The extension and the bridge both have to prove they hold your private pairing key before either side will trust the other.
 
@@ -179,13 +180,14 @@ Claude starts by listing your tabs, then reads pages and acts on elements by ref
 - **Pause or stop.** Click **Stop** on the in-page bar, or turn off the switch in the popup. Claude gets a clear "paused" error until you turn it back on.
 - **Limit it.** Give Claude [its own space](#claudes-own-space) to keep it away from your other tabs.
 - **Let it only look.** Turn on **Read-only** in the popup, and Claude can open, read, scroll and capture pages, but not click, type, drag, fill in forms, upload files or run JavaScript. This is useful for tabs where you're signed in.
-- **Choose the tab.** Claude acts on whatever tab you tell it to. If you don't name one, it uses the active tab in the focused window, or its own last used tab if you keep it in its own space.
+- **Block sites.** Open **Blocked sites** in the popup and add the ones Claude should never touch. The site you're on is already filled in. Subdomains are included, so `bank.com` also covers `login.bank.com`.
+- **Choose the tab.** Claude acts on whatever tab you tell it to. If you don't name one, each session goes on in the tab it used last, and starts with the active tab in the focused window. A session doesn't use another session's tab unless you tell it to.
 
 ### Claude's own space
 
 By default Claude can use every tab. Turn on **Keep Claude in its own space** in the popup, and it can only see and use tabs in a container called "Claude":
 
-- **Your tabs are off-limits.** To let Claude use one of them, open the popup on that tab and click **Share this tab with Claude**. It stays shared until you stop sharing it, close it, or restart Zen.
+- **Your tabs are off-limits.** To let Claude use one of them, open the popup on that tab and share it, either **for reading only** or **with full control**. In a tab shared for reading, Claude can read, scroll and take screenshots, but not act on the page, leave it, or close the tab. It stays shared until you stop sharing it, close it, or restart Zen.
 - **Easy to clean up.** **Close all of Claude's tabs** in the popup closes every tab in the container, including ones you opened there yourself. Tabs you shared stay open.
 - **Separate logins.** The container has its own cookies, so Claude isn't signed in anywhere until you sign in inside one of its tabs.
 - **It works in the background.** You can keep browsing in another space. When Claude opens a tab, Zen shows its space for about a second and then returns to your tab. The same happens once after you restart Zen, when Claude looks for the tabs it had before. If you were on Zen's empty start page, you end up on one of your tabs instead.
@@ -250,9 +252,10 @@ Claude Code ──MCP over stdio──▶ bridge (server/index.js) ◀──WebS
 - **Mutual authentication.** The bridge and the extension each prove they hold the pairing key with an HMAC-SHA256 challenge–response that uses fresh nonces in both directions. The extension ignores commands from any bridge that can't prove the key. The bridge drops any extension that can't, within 5 seconds. Other extensions, other local programs, and other users on the same machine can't pose as either side.
 - **The key stays private.** It lives in `~/.claude-for-zen/pairing-key`, inside your user profile. The extension keeps its copy in a form that can sign but not be read back, out of reach of web pages and of code from the `javascript` tool.
 - **Websites can't reach it.** The bridge listens on `127.0.0.1` only. It accepts WebSocket connections only from `moz-extension://` origins with a loopback `Host` header, which blocks DNS-rebinding tricks. Its HTTP probe returns only `{bridge, version}`.
-- **Page scripts can't loosen settings.** Pairing, resuming, and lifting the own-space limit or read-only mode only work from the popup. Web pages can't reach the extension's settings at all. Code from the `javascript` tool runs with some extension access, but the most it can do is restrict Claude further, for example by pausing it.
+- **Page scripts can't loosen settings.** Pairing, resuming, and lifting the own-space limit, read-only mode or a blocked site only work from the popup. Web pages can't reach the extension's settings at all. Code from the `javascript` tool runs with some extension access, but the most it can do is restrict Claude further, for example by pausing it.
 - **Claude can be kept away from your tabs.** With [its own space](#claudes-own-space) turned on, the extension refuses every tool call for a tab that is neither in Claude's container nor shared by you. Code from the `javascript` tool can't turn this off.
 - **Claude can be limited to reading.** In read-only mode, the extension refuses every tool that acts on a page. Claude can still open links, and on a badly built site even that can change something.
+- **Blocked sites stay closed.** The extension refuses every tool call for a tab on a blocked site, however it got there, and hides the site's title and address in the tab list. Inside other pages, its iframes can't be read or clicked and are left out of screenshots. Code from the `javascript` tool can't load anything from it either. What another site shows about it, such as a search result, isn't covered.
 - **Passwords are masked.** `read_page` shows password fields as `••••`.
 - **Uploads are limited to folders you choose.** `file_upload` can only read non-hidden files in the folder Claude Code was started in (unless that is your home folder, a folder above it, or a drive root), plus any [folders you add](#uploading-files). Symlinks that lead elsewhere are refused. Files whose names suggest keys or passwords, such as `credentials.json` or `*.pem`, are refused too. That goes by name only, so check the file names when Claude Code asks for permission.
 - **Nothing leaves your machine except through Claude Code.** The extension only talks to localhost. What Claude reads is sent to Anthropic through Claude Code, as with any other tool output.
@@ -341,6 +344,7 @@ extension/        Firefox WebExtension (Manifest V2)
 server/index.js   MCP server + localhost WebSocket bridge
 scripts/          one-time setup (register + pair), update manifest for releases
 test/             automated tests, run with Node's built-in test runner
+  zen/            tests in a real Zen
 .github/          CI and release workflows
 ```
 
@@ -348,10 +352,13 @@ test/             automated tests, run with Node's built-in test runner
 npm install
 npm run lint           # web-ext lint
 npm test               # needs Node.js 22 or newer
+npm run test:zen       # the same in a real Zen, takes about half a minute
 npm run build          # writes dist/claude-for-zen.xpi
 ```
 
-To release a version, set it in `package.json`, `package-lock.json`, `extension/manifest.json` and `server/index.js`, commit, then push a matching tag such as `v1.2.0`. The release workflow builds the `.xpi` and the `updates.json` that installed extensions check.
+`npm run test:zen` starts headless copies of Zen with throwaway profiles, so it doesn't touch your own. If it can't find Zen, set `ZEN_BIN` to the path of its executable. Add names to run only some suites, such as `npm run test:zen limits space`, and set `ZEN_TEST_KEEP=1` to keep the profiles and screenshots.
+
+To release a version, run all tests, set its number in `package.json`, `package-lock.json`, `extension/manifest.json` and `server/index.js`, commit, then push a matching tag such as `v1.2.0`. The release workflow builds the `.xpi` and the `updates.json` that installed extensions check.
 
 To add a language, copy `extension/_locales/en/messages.json` to a folder named after its code and translate the messages. The popup follows the language Zen is set to.
 

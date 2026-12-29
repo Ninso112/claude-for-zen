@@ -26,7 +26,7 @@ test("Claude only sees tabs in its container, plus shared ones", async () => {
   const bg = load({ stored: { ownSpace: true } });
   const listed = async () => JSON.parse((await tool(bg, "tabs_context", { all_windows: true })).content[0].text).tabs.map((t) => t.tabId).sort();
   assert.deepEqual(await listed(), [2, 3]);
-  bg.run("state.shared.add(1)");
+  bg.run("state.shared.set(1, false)");
   assert.deepEqual(await listed(), [1, 2, 3]);
 });
 
@@ -134,7 +134,7 @@ test("closing Claude's tabs leaves the user's alone, shared ones too", async () 
     },
   });
   await bg.run("settingsLoaded");
-  bg.run("state.shared.add(1)");
+  bg.run("state.shared.set(1, false)");
   assert.equal(await bg.run("closeClaudeTabs()"), 2);
   assert.deepEqual(removed, [2, 3]);
 });

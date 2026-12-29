@@ -62,11 +62,17 @@
   "ownSpaceSetup": {
     "message": "Space einrichten"
   },
-  "share": {
-    "message": "Diesen Tab für Claude freigeben"
+  "shareRead": {
+    "message": "Diesen Tab nur zum Lesen freigeben"
+  },
+  "shareFull": {
+    "message": "Diesen Tab voll freigeben"
   },
   "unshare": {
     "message": "Freigabe dieses Tabs beenden"
+  },
+  "unshareRead": {
+    "message": "Freigabe dieses Tabs beenden (nur Lesen)"
   },
   "closeTabs": {
     "message": "Alle Tabs von Claude schließen"
@@ -85,6 +91,30 @@
   },
   "readOnlyInfo": {
     "message": "Claude kann Seiten öffnen und lesen, aber nicht klicken, tippen, Dateien hochladen oder Skripte ausführen."
+  },
+  "blocked": {
+    "message": "Gesperrte Seiten"
+  },
+  "blockedCount": {
+    "message": "Gesperrte Seiten ($1)"
+  },
+  "blockedInfo": {
+    "message": "Claude kann diese Seiten samt Subdomains weder lesen noch bedienen."
+  },
+  "blockSite": {
+    "message": "Zu sperrende Seite"
+  },
+  "blockButton": {
+    "message": "Sperren"
+  },
+  "blockInvalid": {
+    "message": "Das sieht nicht nach einer Seite aus. Gib etwas wie bank.de ein."
+  },
+  "unblock": {
+    "message": "Entsperren"
+  },
+  "unblockSite": {
+    "message": "$1 entsperren"
   },
   "activity": {
     "message": "Aktivität"

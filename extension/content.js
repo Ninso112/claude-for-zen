@@ -762,9 +762,38 @@
     }
   }
 
+  // ---------- blocked sites ----------
+
+  // pattern comes from blockedPattern() in background.js. Pages without an address of their
+  // own (srcdoc, blob:) have the origin of the page they belong to, or at least its base URL.
+  function onBlockedSite(pattern) {
+    if (!pattern) return false;
+    const re = new RegExp(pattern, "i");
+    const hosts = [location.hostname, self.origin];
+    if (location.protocol === "about:") try { hosts.push(new URL(document.baseURI).hostname); } catch {}
+    return hosts.some((h) => re.test(h));
+  }
+
+  // Hides iframes while a screenshot is taken, except those with the given ids.
+  let unmask = null;
+  function mask(on, except = []) {
+    unmask?.();
+    if (!on) return;
+    const undo = [...elementsIn(document.documentElement)]
+      .filter((el) => isFrame(el) && !except.includes(browser.runtime.getFrameId(el)))
+      .map((el) => {
+        const old = [el.style.getPropertyValue("visibility"), el.style.getPropertyPriority("visibility")];
+        el.style.setProperty("visibility", "hidden", "important");
+        return () => el.style.setProperty("visibility", ...old);
+      });
+    const timer = setTimeout(() => unmask?.(), 60000); // in case the message to undo it gets lost
+    unmask = () => { unmask = null; clearTimeout(timer); for (const fn of undo) fn(); };
+  }
+
   // ---------- message handling ----------
 
   const handlers = {
+    mask: ({ on, except }) => { mask(on, except); return {}; },
     overlay: ({ mode }) => {
       setOverlay(mode);
       return { w: innerWidth, h: innerHeight, dpr: devicePixelRatio };
@@ -806,6 +835,7 @@
 
   browser.runtime.onMessage.addListener((msg) => {
     if (!msg?.zen || !handlers[msg.cmd]) return;
+    if (msg.cmd !== "overlay" && onBlockedSite(msg.blocked)) return Promise.resolve({ error: "The user blocked this site for Claude." });
     return (async () => handlers[msg.cmd](msg))().catch((err) => ({ error: String(err?.message ?? err) }));
   });
 })();

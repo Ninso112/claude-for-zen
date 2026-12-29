@@ -14,9 +14,10 @@ const state = {
   paused: false,
   ownSpace: false, // Claude may only use tabs in its own container, plus shared ones
   readOnly: false, // Claude may look, but not act on pages
-  shared: new Set(), // tab ids the user shared with Claude; forgotten on restart
+  blocked: [], // hosts Claude may not touch, subdomains included
+  shared: new Map(), // tab id -> read-only?, for tabs the user shared with Claude; forgotten on restart
   needsPairing: false,
-  conns: new Map(), // port -> { ws, session, cwd, pid, since }
+  conns: new Map(), // port -> { ws, session, cwd, pid, since, tabId (last used) }
   log: [], // newest first
 };
 // These restrictions must survive a restart, such as the one after an automatic update.
@@ -28,13 +29,68 @@ function saveRestriction(name, on) {
   localStorage.setItem(name, on ? "1" : "");
   return browser.storage.local.set({ [name]: on });
 }
-const settingsLoaded = browser.storage.local.get(RESTRICTIONS).then((s) => {
+const settingsLoaded = browser.storage.local.get([...RESTRICTIONS, "blocked"]).then((s) => {
   for (const name of RESTRICTIONS) state[name] ||= !!s[name] || localStorage.getItem(name) === "1";
+  const stored = [s.blocked, JSON.parse(localStorage.getItem("blocked") || "[]")].flatMap((l) => (Array.isArray(l) ? l : []));
+  state.blocked = [...new Set([...state.blocked, ...stored.map(hostFrom).filter(Boolean)])].sort();
   broadcast();
 });
 const connecting = new Set();
 const shotScale = new Map(); // tabId -> CSS px per screenshot px
 const network = new Map(); // tabId -> requests[]
+
+// ---------- blocked sites ----------
+
+// The host in what the user typed: an address, or just "bank.com". Null if there is none.
+function hostFrom(site) {
+  site = String(site).trim();
+  try {
+    return new URL(/^[a-z][a-z0-9+.-]*:\/\//i.test(site) ? site : `https://${site}`).hostname.replace(/^www\.|\.$/g, "") || null;
+  } catch { return null; }
+}
+
+async function setBlocked(site, on) {
+  const host = hostFrom(site);
+  if (!host) throw new Error(browser.i18n.getMessage("blockInvalid"));
+  await settingsLoaded; // or it would save an incomplete list
+  state.blocked = state.blocked.filter((h) => h !== host).concat(on ? host : []).sort();
+  localStorage.setItem("blocked", JSON.stringify(state.blocked)); // in both places, see saveRestriction
+  await browser.storage.local.set({ blocked: state.blocked });
+  guardRequests();
+  broadcast();
+}
+
+// Source of a regular expression for hosts and origins, or "" if nothing is blocked.
+const blockedPattern = () => (state.blocked.length ? `(^|[./])(${state.blocked.map((h) => h.replace(/[^a-z0-9-]/gi, "\\$&")).join("|")})\\.?(:\\d+)?$` : "");
+
+function isBlocked(url) {
+  const pattern = blockedPattern();
+  if (!pattern || !url) return false;
+  // Pages can also be shown through these.
+  const reader = /^about:reader\?url=([^&]+)/.exec(url);
+  try {
+    const u = new URL(reader ? decodeURIComponent(reader[1]) : url.replace(/^view-source:/, ""));
+    const re = new RegExp(pattern, "i");
+    return re.test(u.hostname) || re.test(u.origin); // blob: URLs only have an origin
+  } catch { return false; }
+}
+const BLOCKED = "The user blocked this site for Claude. Don't try to reach it another way; if the task needs it, ask the user to unblock it from the Claude for Zen toolbar button.";
+
+// Code from the javascript tool may send requests to any site, with the user's cookies. So
+// in tabs where it ran, only a blocked site's own frames may still load anything from there.
+const scripted = new Set(); // tab ids
+function stopRequest(d) {
+  // For fetch and XMLHttpRequest in that code, Firefox names neither the tab nor the origin.
+  const untraced = d.tabId < 0 && !d.originUrl && !d.documentUrl && /^(xmlhttprequest|websocket|beacon)$/.test(d.type);
+  const suspect = untraced || (scripted.has(d.tabId) && !/^(main|sub)_frame$/.test(d.type) && !isBlocked(d.documentUrl));
+  return { cancel: suspect && isBlocked(d.url) };
+}
+function guardRequests() {
+  const { onBeforeRequest } = browser.webRequest;
+  const want = scripted.size > 0 && state.blocked.length > 0;
+  if (want && !onBeforeRequest.hasListener(stopRequest)) onBeforeRequest.addListener(stopRequest, { urls: ["<all_urls>"] }, ["blocking"]);
+  else if (!want) onBeforeRequest.removeListener(stopRequest);
+}
 
 // ---------- pairing ----------
 
@@ -156,8 +212,8 @@ async function connect(port) {
         return;
       }
       // Not awaited: calls run concurrently; only the handshake is ordered.
-      const session = state.conns.get(port)?.session ?? "Claude";
-      runTool(msg.tool, msg.args ?? {}, session).then((reply) => {
+      const conn = state.conns.get(port);
+      runTool(msg.tool, msg.args ?? {}, conn?.session ?? "Claude", conn).then((reply) => {
         if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: "result", id: msg.id, ...reply }));
       });
     }
@@ -198,6 +254,7 @@ function snapshot() {
     paused: state.paused,
     ownSpace: state.ownSpace,
     readOnly: state.readOnly,
+    blocked: state.blocked,
     shared: [...state.shared],
     needsPairing: state.needsPairing,
     sessions: [...state.conns.entries()].map(([port, c]) => ({ port, session: c.session, cwd: c.cwd, version: c.version, since: c.since })),
@@ -252,9 +309,10 @@ browser.runtime.onMessage.addListener((msg, sender) => {
   }
   if (msg?.type === "setOwnSpace") return setOwnSpace(!!msg.on).then(snapshot);
   if (msg?.type === "setReadOnly") return saveRestriction("readOnly", !!msg.on).then(broadcast).then(snapshot);
+  if (msg?.type === "setBlocked") return setBlocked(msg.site, !!msg.on).then(snapshot);
   if (msg?.type === "closeClaudeTabs") return closeClaudeTabs();
   if (msg?.type === "shareTab") {
-    if (msg.on) state.shared.add(msg.tabId);
+    if (msg.on) state.shared.set(msg.tabId, !!msg.readOnly);
     else state.shared.delete(msg.tabId);
     broadcast();
     return Promise.resolve(snapshot());
@@ -335,7 +393,7 @@ async function allowedTabs() {
   await (restoredTabs ??= findRestoredTabs(store).catch(() => {}));
   for (const t of await browser.tabs.query({ cookieStoreId: store })) claudeTabs.add(t.id);
   claudeTabs.delete(finderTab);
-  const ids = [...new Set([...claudeTabs, ...state.shared])];
+  const ids = [...new Set([...claudeTabs, ...state.shared.keys()])];
   const tabs = await Promise.all(ids.map((id) => browser.tabs.get(id).catch(() => null)));
   ids.forEach((id, i) => { if (tabs[i]?.cookieStoreId !== store) claudeTabs.delete(id); });
   saveClaudeTabs();
@@ -393,7 +451,7 @@ browser.tabs.onActivated.addListener(async ({ tabId, previousTabId }) => {
 const pushRequest = (d, extra) => {
   if (d.tabId < 0) return;
   const list = network.get(d.tabId) ?? [];
-  list.push({ method: d.method, url: d.url, type: d.type, t: d.timeStamp, ...extra });
+  list.push({ method: d.method, url: d.url, from: d.documentUrl, type: d.type, t: d.timeStamp, ...extra });
   if (list.length > 400) list.splice(0, list.length - 400);
   network.set(d.tabId, list);
 };
@@ -403,7 +461,7 @@ browser.webRequest.onBeforeRequest.addListener(
 );
 browser.webRequest.onCompleted.addListener((d) => pushRequest(d, { status: d.statusCode }), { urls: ["<all_urls>"] });
 browser.webRequest.onErrorOccurred.addListener((d) => pushRequest(d, { error: d.error }), { urls: ["<all_urls>"] });
-browser.tabs.onRemoved.addListener((id) => { network.delete(id); shotScale.delete(id); state.shared.delete(id); });
+browser.tabs.onRemoved.addListener((id) => { network.delete(id); shotScale.delete(id); state.shared.delete(id); scripted.delete(id); guardRequests(); });
 
 // ---------- helpers ----------
 
@@ -412,10 +470,20 @@ const withTimeout = (p, ms, what) => Promise.race([p, sleep(ms).then(() => { thr
 const text = (t) => ({ content: [{ type: "text", text: t }] });
 const json = (v) => text(JSON.stringify(v, null, 2));
 
-async function resolveTab(tabId) {
+async function resolveTab(tabId, conn) {
+  const tab = await findTab(tabId, conn);
+  if (isBlocked(tab.url)) throw new Error(`Tab ${tab.id} is off-limits. ${BLOCKED}`);
+  return tab;
+}
+
+// Without a tab id, each session goes on in the tab it used last. If it has none yet, it
+// must not end up in a tab that another session is working in.
+async function findTab(tabId, conn) {
+  tabId ??= conn?.tabId;
+  const taken = new Set([...state.conns.values()].filter((c) => c !== conn).map((c) => c.tabId));
   const allowed = await allowedTabs();
   if (allowed) {
-    const tab = tabId != null ? allowed.find((t) => t.id === tabId) : allowed.sort((a, b) => b.lastAccessed - a.lastAccessed)[0];
+    const tab = tabId != null ? allowed.find((t) => t.id === tabId) : allowed.filter((t) => !taken.has(t.id)).sort((a, b) => b.lastAccessed - a.lastAccessed)[0];
     if (tab) return tab;
     throw new Error(
       (tabId != null ? `Tab ${tabId} isn't available` : "You have no tab yet") + ": the user keeps Claude in its own space. " +
@@ -428,11 +496,13 @@ async function resolveTab(tabId) {
   const win = await browser.windows.getLastFocused({ windowTypes: ["normal"] });
   const [tab] = await browser.tabs.query({ active: true, windowId: win.id });
   if (!tab) throw new Error("No active tab found.");
+  if (taken.has(tab.id)) throw new Error(`Another Claude Code session is using the active tab (${tab.id}). Open your own with tabs_create, or pass tabId if you mean this one.`);
   return tab;
 }
 
 async function content(tab, msg, frameId = 0) {
-  const send = () => browser.tabs.sendMessage(tab.id, { zen: true, ...msg }, { frameId });
+  // The page itself checks whether it's blocked: it may have changed since resolveTab looked.
+  const send = () => browser.tabs.sendMessage(tab.id, { zen: true, ...msg, blocked: blockedPattern() }, { frameId });
   try {
     return await send();
   } catch (err) {
@@ -461,12 +531,14 @@ const frameOf = (ref) => Number(/^ref_(\d+)_\d+$/.exec(ref ?? "")?.[1] ?? 0);
 // For everything but the frame that was asked for: one that can't be read is left out.
 const askFrame = (tab, msg, frameId) => withTimeout(content(tab, msg, frameId), 2000, "iframe").then((res) => (res?.error ? null : res), () => null);
 
-// The visible iframes below a frame (or below an element in it), nested ones too.
+// The visible iframes below a frame (or below an element in it), nested ones too. After
+// that, `readable` tells which of them answered; blocked ones don't.
 async function framesBelow(tab, frameId = 0, ref_id) {
   const found = [];
   for (let next = { id: frameId, ref_id }, i = 0; next; next = found[i++]) {
     const res = await askFrame(tab, { cmd: "frames", ref_id: next.ref_id }, next.id);
-    found.push(...(res?.frames ?? []).slice(0, MAX_FRAMES - found.length));
+    next.readable = !!res;
+    found.push(...(res?.frames ?? []).slice(0, MAX_FRAMES - found.length).map((f) => ({ ...f, parent: next.id })));
   }
   return found;
 }
@@ -529,14 +601,30 @@ async function navigateAndWait(start, timeout = 20000) {
   }
 }
 
+// Restored tabs, and ones Zen put to sleep, have no page until they're loaded. Unlike
+// opening the address again, reloading keeps the tab's history.
+async function wakeTab(id) {
+  if (state.ownSpace) {
+    justOpened.add(id); // Zen may switch to it, then the user has to be brought back
+    sleep(3000).then(() => justOpened.delete(id));
+  }
+  await browser.tabs.reload(id);
+  // It reports an empty page as loaded first, so try until the real one can be reached.
+  for (let i = 0; i < 50; i++) {
+    if (await browser.tabs.executeScript(id, { code: "1", runAt: "document_end" }).then(() => true, () => false)) return;
+    await sleep(100);
+  }
+}
+
 function normalizeUrl(url) {
   if (/^[a-z][a-z0-9+.-]*:/i.test(url)) return url;
   if (/^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?(\/|$)/i.test(url)) return `http://${url}`;
   return `https://${url}`;
 }
 
-function describeTab(t) {
-  return { tabId: t.id, title: t.title, url: t.url, active: t.active, ...(t.hidden ? { hidden: "other workspace" } : {}), ...(t.pinned ? { pinned: true } : {}), ...(state.ownSpace && state.shared.has(t.id) ? { sharedByUser: true } : {}) };
+function describeTab(t, conn) {
+  if (isBlocked(t.url)) return { tabId: t.id, blocked: "The user blocked this site for Claude.", active: t.active };
+  return { tabId: t.id, title: t.title, url: t.url, active: t.active, ...(t.hidden ? { hidden: "other workspace" } : {}), ...(t.pinned ? { pinned: true } : {}), ...(state.ownSpace && state.shared.has(t.id) ? { sharedByUser: state.shared.get(t.id) ? "read-only" : true } : {}), ...(conn?.tabId === t.id ? { yourLastUsed: true } : {}) };
 }
 
 // ---------- screenshots ----------
@@ -554,12 +642,27 @@ function loadImage(dataUrl) {
 async function withoutOverlay(tab, fn) {
   let vp = null;
   try { vp = await withTimeout(content(tab, { cmd: "overlay", mode: "hide" }), 3000, "overlay"); } catch {}
+  const masked = await maskFrames(tab);
   await sleep(60);
   try {
-    return await fn(vp);
+    const res = await fn(vp);
+    await resolveTab(tab.id); // not on a blocked site by now?
+    return res;
   } finally {
+    for (const id of masked) askFrame(tab, { cmd: "mask", on: false }, id);
     if (vp) content(tab, { cmd: "overlay", mode: "show" }).catch(() => {});
   }
+}
+
+// Hides iframes of blocked sites. To be safe, that's all but those known to be fine. Returns
+// the frames that were told to.
+async function maskFrames(tab) {
+  if (!state.blocked.length) return [];
+  const frames = await framesBelow(tab);
+  const fine = frames.filter((f) => f.readable);
+  const parents = [0, ...fine.map((f) => f.id)];
+  await Promise.all(parents.map((id) => askFrame(tab, { cmd: "mask", on: true, except: fine.filter((f) => f.parent === id).map((f) => f.id) }, id)));
+  return parents;
 }
 
 async function capture(tab) {
@@ -567,9 +670,9 @@ async function capture(tab) {
     await browser.tabs.update(tab.id, { active: true });
     await sleep(250);
   }
-  // captureTab also works on background tabs, so the user isn't pulled into Claude's space.
-  const shoot = () => (state.ownSpace ? browser.tabs.captureTab(tab.id, { format: "png" }) : browser.tabs.captureVisibleTab(tab.windowId, { format: "png" }));
-  const grab = () => withTimeout(shoot(), 10000,
+  // Unlike captureVisibleTab, this never gets another tab the user just switched to. It also
+  // works on background tabs, so the user isn't pulled into Claude's space.
+  const grab = () => withTimeout(browser.tabs.captureTab(tab.id, { format: "png" }), 10000,
     "Zen didn't paint the tab in time — is the window minimized?");
   return withoutOverlay(tab, async (vp) => {
     let dataUrl;
@@ -674,7 +777,10 @@ function codeVariants(code) {
 }
 
 async function runUserCode(tabId, code) {
-  const variants = codeVariants(code);
+  // Checked by the code itself, since the tab may have moved on to a blocked site by now.
+  const pattern = blockedPattern();
+  const guard = pattern && `if ([location.hostname, self.origin].some((h) => new RegExp(${JSON.stringify(pattern)}, "i").test(h))) throw new Error(${JSON.stringify(BLOCKED)}); `;
+  const variants = codeVariants(code).map((v) => guard + v);
   let lastErr;
   for (const variant of variants) {
     let result;
@@ -728,7 +834,12 @@ const READ_ONLY_TOOLS = new Set(["tabs_context", "tabs_create", "tabs_close", "t
 const READ_ONLY_ACTIONS = new Set(["scroll", "scroll_to", "wait", "screenshot", "zoom"]);
 const readsOnly = (name, args) => READ_ONLY_TOOLS.has(name) || (name === "computer" && READ_ONLY_ACTIONS.has(args.action));
 
-async function runTool(name, args, session) {
+const TABLESS_TOOLS = new Set(["tabs_context", "tabs_create"]);
+// In a tab the user shared for reading only, Claude may not leave the page either.
+const readsTab = (name, args) => readsOnly(name, args) && name !== "navigate" && name !== "tabs_close";
+
+// conn is the entry in state.conns, where each session's last used tab is kept.
+async function runTool(name, args, session, conn = {}) {
   try { await settingsLoaded; } catch { return { error: "Couldn't load the extension's settings. Ask the user to restart Zen." }; }
   if (state.paused) {
     return { error: "The user paused Claude in Zen. Ask them to resume it from the Claude for Zen toolbar button." };
@@ -739,7 +850,17 @@ async function runTool(name, args, session) {
   const entry = { session, tool: name, summary: SUMMARY[name]?.(args) ?? "" };
   callsRunning++;
   try {
-    const res = await TOOLS[name](args);
+    if (!TABLESS_TOOLS.has(name)) {
+      const { id, discarded } = await resolveTab(args.tabId, conn);
+      if (state.ownSpace && state.shared.get(id) && !readsTab(name, args)) {
+        throw new Error(`The user shared tab ${id} for reading only: you can read, scroll and capture it, but not act on it, navigate it or close it. Use a tab of your own, or ask them to share it with full control from the Claude for Zen toolbar button.`);
+      }
+      args = { ...args, tabId: id };
+      if (discarded && name !== "tabs_close" && name !== "navigate") await wakeTab(id);
+    }
+    const res = await TOOLS[name](args, conn);
+    if (name === "tabs_close") { if (conn.tabId === args.tabId) conn.tabId = undefined; }
+    else if (args.tabId != null) conn.tabId = args.tabId;
     record({ ...entry, ok: true });
     return res;
   } catch (err) {
@@ -753,19 +874,22 @@ async function runTool(name, args, session) {
 }
 
 const TOOLS = {
-  async tabs_context({ all_windows }) {
+  async tabs_context({ all_windows }, conn) {
     const allowed = await allowedTabs();
-    if (allowed) return json({ note: "The user keeps Claude in its own space. Only these tabs are available.", tabs: allowed.map(describeTab) });
+    if (allowed) return json({ note: "The user keeps Claude in its own space. Only these tabs are available.", tabs: allowed.map((t) => describeTab(t, conn)) });
     const win = await browser.windows.getLastFocused({ windowTypes: ["normal"] });
     const tabs = await browser.tabs.query(all_windows ? {} : { windowId: win.id });
-    return json({ windowId: win.id, tabs: tabs.map(describeTab) });
+    return json({ windowId: win.id, tabs: tabs.map((t) => describeTab(t, conn)) });
   },
 
-  async tabs_create({ url }) {
+  async tabs_create({ url }, conn) {
     const target = url ? normalizeUrl(url) : undefined;
+    if (isBlocked(target)) throw new Error(BLOCKED);
     const create = async () => (await (state.ownSpace ? openClaudeTab(await claudeStore(), target) : browser.tabs.create({ url: target, active: true }))).id;
     const tabId = url ? (await navigateAndWait(create)).tabId : await create();
-    return json(describeTab(await browser.tabs.get(tabId)));
+    const tab = await resolveTab(tabId);
+    conn.tabId = tabId;
+    return json(describeTab(tab));
   },
 
   async tabs_close({ tabId }) {
@@ -784,13 +908,14 @@ const TOOLS = {
 
   async navigate({ url, tabId }) {
     const tab = await resolveTab(tabId);
+    if (isBlocked(normalizeUrl(url))) throw new Error(BLOCKED);
     const { loaded } = await navigateAndWait(async () => {
       if (url === "back") await browser.tabs.goBack(tab.id);
       else if (url === "forward") await browser.tabs.goForward(tab.id);
       else await browser.tabs.update(tab.id, { url: normalizeUrl(url) });
       return tab.id;
     });
-    const t = await browser.tabs.get(tab.id);
+    const t = await resolveTab(tab.id); // a redirect may have led to a blocked site
     content(t, { cmd: "overlay", mode: "pulse" }).catch(() => {});
     return text(`${loaded ? "Loaded" : "Still loading (timed out waiting)"}: "${t.title}" — ${t.url}`);
   },
@@ -881,6 +1006,8 @@ const TOOLS = {
 
   async javascript({ code, tabId }) {
     const tab = await resolveTab(tabId);
+    scripted.add(tab.id);
+    guardRequests();
     content(tab, { cmd: "overlay", mode: "pulse" }).catch(() => {});
     let result;
     try {
@@ -905,7 +1032,7 @@ const TOOLS = {
 
   async read_network_requests({ tabId, urlPattern, limit = 50 }) {
     const tab = await resolveTab(tabId);
-    let list = network.get(tab.id) ?? [];
+    let list = (network.get(tab.id) ?? []).filter((r) => !isBlocked(r.url) && !isBlocked(r.from));
     if (urlPattern) list = list.filter((r) => r.url.includes(urlPattern));
     list = list.slice(-limit);
     if (!list.length) return text("No requests recorded for this tab (requests are captured from page load once the extension is running).");

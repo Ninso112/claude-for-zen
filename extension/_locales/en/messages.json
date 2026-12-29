@@ -62,11 +62,17 @@
   "ownSpaceSetup": {
     "message": "Set up the space"
   },
-  "share": {
-    "message": "Share this tab with Claude"
+  "shareRead": {
+    "message": "Share this tab for reading only"
+  },
+  "shareFull": {
+    "message": "Share this tab with full control"
   },
   "unshare": {
     "message": "Stop sharing this tab"
+  },
+  "unshareRead": {
+    "message": "Stop sharing this tab (read-only)"
   },
   "closeTabs": {
     "message": "Close all of Claude's tabs"
@@ -85,6 +91,30 @@
   },
   "readOnlyInfo": {
     "message": "Claude can open and read pages, but not click, type, upload files or run scripts."
+  },
+  "blocked": {
+    "message": "Blocked sites"
+  },
+  "blockedCount": {
+    "message": "Blocked sites ($1)"
+  },
+  "blockedInfo": {
+    "message": "Claude can't read these sites or do anything on them, subdomains included."
+  },
+  "blockSite": {
+    "message": "Site to block"
+  },
+  "blockButton": {
+    "message": "Block"
+  },
+  "blockInvalid": {
+    "message": "That doesn't look like a site. Enter something like bank.com."
+  },
+  "unblock": {
+    "message": "Unblock"
+  },
+  "unblockSite": {
+    "message": "Unblock $1"
   },
   "activity": {
     "message": "Activity"

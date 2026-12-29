@@ -74,6 +74,18 @@ function render(state) {
   $("read-only").checked = state.readOnly;
   $("read-only-info").hidden = !state.readOnly;
   renderShare(state);
+  $("blocked-title").textContent = state.blocked.length ? t("blockedCount", state.blocked.length) : t("blocked");
+  $("blocked-list").replaceChildren(...state.blocked.map((host) => {
+    const li = el("li");
+    const remove = el("button", "link", t("unblock"));
+    remove.type = "button";
+    remove.setAttribute("aria-label", t("unblockSite", host));
+    remove.addEventListener("click", async () => {
+      render(await browser.runtime.sendMessage({ type: "setBlocked", site: host, on: false }));
+    });
+    li.append(el("span", "ellipsis", host), remove);
+    return li;
+  }));
 
   const log = $("log");
   log.replaceChildren(...state.log.map((e) => {
@@ -100,9 +112,11 @@ let shareTab = null;
 async function renderShare(state) {
   const [tab] = await browser.tabs.query({ active: true, currentWindow: true });
   const [claude] = await browser.contextualIdentities.query({ name: "Claude" });
-  shareTab = tab && tab.cookieStoreId !== claude?.cookieStoreId ? { tabId: tab.id, on: !state.shared.includes(tab.id) } : null;
-  $("share").hidden = !shareTab;
-  if (shareTab) $("share").textContent = t(shareTab.on ? "share" : "unshare");
+  shareTab = tab && tab.cookieStoreId !== claude?.cookieStoreId ? tab.id : null;
+  const shared = new Map(state.shared); // tab id -> read-only?
+  $("share-read").hidden = $("share-full").hidden = shareTab == null || shared.has(shareTab);
+  $("unshare").hidden = !shared.has(shareTab);
+  $("unshare").textContent = t(shared.get(shareTab) ? "unshareRead" : "unshare");
 }
 
 function svgIcon(name) {
@@ -163,8 +177,24 @@ $("close-tabs").addEventListener("click", async () => {
   const n = await browser.runtime.sendMessage({ type: "closeClaudeTabs" });
   $("closed").textContent = t(n > 1 ? "closedMany" : n ? "closedOne" : "closedNone", n);
 });
-$("share").addEventListener("click", async () => {
-  render(await browser.runtime.sendMessage({ type: "shareTab", ...shareTab }));
+for (const [id, choice] of [["share-read", { on: true, readOnly: true }], ["share-full", { on: true, readOnly: false }], ["unshare", { on: false }]]) {
+  $(id).addEventListener("click", async () => {
+    render(await browser.runtime.sendMessage({ type: "shareTab", tabId: shareTab, ...choice }));
+  });
+}
+$("block-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  $("block-error").textContent = "";
+  try {
+    render(await browser.runtime.sendMessage({ type: "setBlocked", site: $("block-site").value, on: true }));
+    $("block-site").value = "";
+  } catch (ex) {
+    $("block-error").textContent = String(ex?.message ?? ex).replace(/^Error: /, "");
+  }
+});
+// Blocking the site the user is on takes just one more click.
+browser.tabs.query({ active: true, currentWindow: true }).then(([tab]) => {
+  if (/^https?:/.test(tab?.url)) $("block-site").value = new URL(tab.url).hostname.replace(/^www\./, "");
 });
 $("clear").addEventListener("click", async () => {
   render(await browser.runtime.sendMessage({ type: "clearLog" }));
