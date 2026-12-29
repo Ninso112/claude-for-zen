@@ -17,7 +17,7 @@ const PORTS = Array.from({ length: 10 }, (_, i) => 47321 + i);
 const CALL_TIMEOUT_MS = 60_000;
 const CONNECT_WAIT_MS = 8_000;
 const MAX_UPLOAD_BYTES = 10 * 1024 * 1024;
-const VERSION = "1.5.0";
+const VERSION = "1.6.0";
 
 const log = (...a) => process.stderr.write(`[zen-bridge] ${a.join(" ")}\n`);
 
